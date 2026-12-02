@@ -33,6 +33,16 @@
 | `tests/` | 需要保存可重复运行的测试时再建立 |
 | `build/` | 需要集中存放可执行文件等编译产物时使用 |
 
+## 本地编译与运行
+
+在项目根目录的 PowerShell 中执行以下命令。`-static` 将 MinGW 运行库链接进可执行文件，运行时无需在 `PATH` 中查找这些库。
+
+```powershell
+New-Item -ItemType Directory -Path build -Force | Out-Null
+g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp game.cpp -o build/Einstein-chess.exe
+.\build\Einstein-chess.exe
+```
+
 ## 每轮协作
 
 - 一轮围绕一个能演示的目标展开，把改动控制在相关文件中。规则有歧义时，先对照课程要求，并说明本次采用的解释。
