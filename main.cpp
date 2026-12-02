@@ -2,13 +2,13 @@
 #include <iomanip>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "game.h"
 
 void printBoard(const GameState& game) {
     // Display one-based x coordinates across the top and y down the left.
     constexpr int cellWidth = 4;
-    std::cout << "\nOpening board\n";
     std::cout << "y\\x";
     for (int col = 0; col < BOARD_SIZE; ++col) {
         std::cout << std::setw(cellWidth) << col + 1;
@@ -30,6 +30,12 @@ void printBoard(const GameState& game) {
     }
 }
 
+void printMove(const Move& move) {
+    std::cout << '(' << move.from.col + 1 << ", " << move.from.row + 1
+              << ") -> (" << move.to.col + 1 << ", " << move.to.row + 1
+              << ')';
+}
+
 int main() {
     std::string choice;
     std::cout << "Choose your side (1 = Red, 2 = Blue): ";
@@ -45,10 +51,29 @@ int main() {
 
     int playerSide = choice == "1" ? RED : BLUE;
     GameState game = createGame(playerSide);
+    std::cout << "\nOpening board\n";
     printBoard(game);
 
-    std::cout << "\nYou play " << (game.playerSide == RED ? "Red" : "Blue") << ".\n";
+    std::cout << "\nYou play " << (game.playerSide == RED ? "Red" : "Blue")
+              << ".\n";
     std::cout << "Red moves first ("
-              << (game.currentSide == game.playerSide ? "you" : "computer") << ").\n";
+              << (game.currentSide == game.playerSide ? "you" : "computer")
+              << ").\n";
+
+    // Demonstrate one legal move with a fixed roll.
+    constexpr int die = 1;
+    const std::vector<Move> moves = getLegalMoves(game, die);
+    std::cout << "\nDemo roll: " << die << "\nLegal moves (x, y)\n";
+    for (const Move& move : moves) {
+        printMove(move);
+        std::cout << '\n';
+    }
+    if (!moves.empty()) {
+        std::cout << "\nBoard after ";
+        printMove(moves.front());
+        std::cout << '\n';
+        applyMove(game, moves.front());
+        printBoard(game);
+    }
     return 0;
 }
