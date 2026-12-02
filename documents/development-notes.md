@@ -45,9 +45,11 @@
 
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
-g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp game.cpp -o build/Einstein-chess.exe
+g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp game.cpp ai.cpp -o build/Einstein-chess.exe
 .\build\Einstein-chess.exe
 ```
+
+测试时可用 `.\build\Einstein-chess.exe --seed 42` 指定种子。种子可取 0 到 4294967295。同一版本的程序使用相同种子、阵营和走法时，会复现骰子点数和电脑走法。平时直接启动，程序通过 `std::random_device` 取得种子。
 
 ## 每轮协作
 

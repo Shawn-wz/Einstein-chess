@@ -1,11 +1,16 @@
 #include <array>
+#include <charconv>
+#include <cstdint>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
+#include "ai.h"
 #include "game.h"
 
 void printBoard(const GameState& game) {
@@ -91,7 +96,23 @@ bool playMove(GameState& game, const Move& move) {
     return won;
 }
 
-int main() {
+bool parseSeed(const std::string& text, std::uint32_t& seedValue) {
+    const char* end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, seedValue);
+    return result.ec == std::errc{} && result.ptr == end;
+}
+
+int main(int argc, char* argv[]) {
+    std::uint32_t seedValue;
+    if (argc == 1) {
+        std::random_device seed;
+        seedValue = seed();
+    } else if (argc != 3 || std::string(argv[1]) != "--seed" ||
+               !parseSeed(argv[2], seedValue)) {
+        std::cerr << "Usage: Einstein-chess.exe [--seed <0-4294967295>]\n";
+        return 1;
+    }
+
     // The player choose a side.
     std::string choice;
     std::cout << "Choose your side (1 = Red, 2 = Blue): ";
@@ -117,25 +138,31 @@ int main() {
               << (game.currentSide == game.playerSide ? "you" : "computer")
               << ").\n";
 
-    // Use the same roll each turn to make the game reproducible.
-    constexpr int die = 1;
+    // Seed the engine once and roll once per turn.
+    std::mt19937 randomEngine(seedValue);
+    std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
     while (true) {
+        int die = rollDie(randomEngine);
         bool playerTurn = game.currentSide == game.playerSide;
-        std::cout << '\n' << (game.currentSide == RED ? "Red" : "Blue")
-                  << (playerTurn ? " (you)" : " (computer)")
-                  << " rolls " << die << '\n';
+        std::cout << '\n'
+                  << (game.currentSide == RED ? "Red" : "Blue")
+                  << (playerTurn ? " (you)" : " (computer)") << " rolls " << die
+                  << '\n';
         const std::vector<Move> moves = getLegalMoves(game, die);
 
-        int moveNumber = 1; // The computer picks the first legal move.
+        Move move;
         if (playerTurn) {
             printMoveChoices(game, moves);
-            moveNumber = readMoveNumber(moves.size());
+            int moveNumber = readMoveNumber(moves.size());
             if (moveNumber == 0) {
                 break;
             }
+            move = moves[moveNumber - 1];
+        } else {
+            move = chooseRandomMove(moves, randomEngine);
         }
 
-        if (playMove(game, moves[moveNumber - 1])) {
+        if (playMove(game, move)) {
             break;
         }
         game.currentSide = -game.currentSide;
