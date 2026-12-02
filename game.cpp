@@ -87,3 +87,21 @@ void applyMove(GameState& game, const Move& move) {
     to = from;
     from = 0;
 }
+
+bool hasWon(const GameState& game) {
+    int side = game.currentSide;
+    int target = side == RED ? BOARD_SIZE - 1 : 0;
+    if (game.board[target][target] * side > 0) {
+        return true;
+    }
+
+    // The opponent survives if any of their piece IDs are still in the table.
+    int opponent = -side;
+    for (int piece = 1; piece <= PIECES_PER_SIDE; ++piece) {
+        if (game.piecePositions.find(opponent * piece) !=
+            game.piecePositions.end()) {
+            return false;
+        }
+    }
+    return true;
+}

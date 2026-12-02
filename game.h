@@ -36,3 +36,6 @@ std::vector<Move> getLegalMoves(const GameState& game, int die);
 
 // Apply a move from the legal move list for the current state.
 void applyMove(GameState& game, const Move& move);
+
+// Check whether the side that just moved has won, before changing currentSide.
+bool hasWon(const GameState& game);

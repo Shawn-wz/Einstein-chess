@@ -34,8 +34,7 @@ void printBoard(const GameState& game) {
 
 void printMove(const Move& move) {
     std::cout << '(' << move.from.col + 1 << ", " << move.from.row + 1
-              << ") -> (" << move.to.col + 1 << ", " << move.to.row + 1
-              << ')';
+              << ") -> (" << move.to.col + 1 << ", " << move.to.row + 1 << ')';
 }
 
 void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
@@ -79,15 +78,21 @@ int readMoveNumber(int moveCount) {
     return 0;
 }
 
-void playMove(GameState& game, const Move& move) {
+bool playMove(GameState& game, const Move& move) {
     applyMove(game, move);
+    bool won = hasWon(game);
     std::cout << "\nBoard after ";
     printMove(move);
     std::cout << '\n';
     printBoard(game);
+    if (won) {
+        std::cout << (game.currentSide == RED ? "Red" : "Blue") << " wins!\n";
+    }
+    return won;
 }
 
 int main() {
+    // The player choose a side.
     std::string choice;
     std::cout << "Choose your side (1 = Red, 2 = Blue): ";
     while (std::getline(std::cin, choice)) {
@@ -100,6 +105,7 @@ int main() {
         return 0;
     }
 
+    // Start a game.
     int playerSide = choice == "1" ? RED : BLUE;
     GameState game = createGame(playerSide);
     std::cout << "\nOpening board\n";
@@ -111,21 +117,28 @@ int main() {
               << (game.currentSide == game.playerSide ? "you" : "computer")
               << ").\n";
 
+    // Use the same roll each turn to make the game reproducible.
     constexpr int die = 1;
-    // Give a Blue player a fixed Red opening before asking for their move.
-    if (game.playerSide == BLUE) {
-        std::cout << "\nComputer (Red) demo roll: " << die << '\n';
-        const std::vector<Move> openingMoves = getLegalMoves(game, die);
-        playMove(game, openingMoves.front());
-        game.currentSide = BLUE;
-    }
+    while (true) {
+        bool playerTurn = game.currentSide == game.playerSide;
+        std::cout << '\n' << (game.currentSide == RED ? "Red" : "Blue")
+                  << (playerTurn ? " (you)" : " (computer)")
+                  << " rolls " << die << '\n';
+        const std::vector<Move> moves = getLegalMoves(game, die);
 
-    const std::vector<Move> moves = getLegalMoves(game, die);
-    std::cout << "\nYour demo roll: " << die << '\n';
-    printMoveChoices(game, moves);
-    int moveNumber = readMoveNumber(moves.size());
-    if (moveNumber != 0) {
-        playMove(game, moves[moveNumber - 1]);
+        int moveNumber = 1; // The computer picks the first legal move.
+        if (playerTurn) {
+            printMoveChoices(game, moves);
+            moveNumber = readMoveNumber(moves.size());
+            if (moveNumber == 0) {
+                break;
+            }
+        }
+
+        if (playMove(game, moves[moveNumber - 1])) {
+            break;
+        }
+        game.currentSide = -game.currentSide;
     }
     return 0;
 }
