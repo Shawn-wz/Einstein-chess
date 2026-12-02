@@ -1,6 +1,8 @@
+#include <array>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -36,6 +38,55 @@ void printMove(const Move& move) {
               << ')';
 }
 
+void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
+    // A piece can appear as the starting square of several legal moves.
+    std::array<bool, PIECES_PER_SIDE + 1> eligible{};
+    for (const Move& move : moves) {
+        int piece = game.board[move.from.row][move.from.col];
+        eligible[std::abs(piece)] = true;
+    }
+
+    std::cout << "Eligible pieces:";
+    for (int piece = 1; piece <= PIECES_PER_SIDE; ++piece) {
+        if (eligible[piece]) {
+            std::cout << ' ' << (game.currentSide == RED ? 'R' : 'B') << piece;
+        }
+    }
+
+    std::cout << "\nLegal moves (x, y)\n";
+    int number = 1;
+    for (const Move& move : moves) {
+        std::cout << number << ". ";
+        printMove(move);
+        std::cout << '\n';
+        ++number;
+    }
+}
+
+int readMoveNumber(int moveCount) {
+    std::string line;
+    std::cout << "Choose a move (1-" << moveCount << "): ";
+    while (std::getline(std::cin, line)) {
+        std::istringstream input(line);
+        int number;
+        char extra;
+        if (input >> number && !(input >> extra) && number >= 1 &&
+            number <= moveCount) {
+            return number;
+        }
+        std::cout << "Invalid move number. Enter 1-" << moveCount << ": ";
+    }
+    return 0;
+}
+
+void playMove(GameState& game, const Move& move) {
+    applyMove(game, move);
+    std::cout << "\nBoard after ";
+    printMove(move);
+    std::cout << '\n';
+    printBoard(game);
+}
+
 int main() {
     std::string choice;
     std::cout << "Choose your side (1 = Red, 2 = Blue): ";
@@ -60,20 +111,21 @@ int main() {
               << (game.currentSide == game.playerSide ? "you" : "computer")
               << ").\n";
 
-    // Demonstrate one legal move with a fixed roll.
     constexpr int die = 1;
-    const std::vector<Move> moves = getLegalMoves(game, die);
-    std::cout << "\nDemo roll: " << die << "\nLegal moves (x, y)\n";
-    for (const Move& move : moves) {
-        printMove(move);
-        std::cout << '\n';
+    // Give a Blue player a fixed Red opening before asking for their move.
+    if (game.playerSide == BLUE) {
+        std::cout << "\nComputer (Red) demo roll: " << die << '\n';
+        const std::vector<Move> openingMoves = getLegalMoves(game, die);
+        playMove(game, openingMoves.front());
+        game.currentSide = BLUE;
     }
-    if (!moves.empty()) {
-        std::cout << "\nBoard after ";
-        printMove(moves.front());
-        std::cout << '\n';
-        applyMove(game, moves.front());
-        printBoard(game);
+
+    const std::vector<Move> moves = getLegalMoves(game, die);
+    std::cout << "\nYour demo roll: " << die << '\n';
+    printMoveChoices(game, moves);
+    int moveNumber = readMoveNumber(moves.size());
+    if (moveNumber != 0) {
+        playMove(game, moves[moveNumber - 1]);
     }
     return 0;
 }
