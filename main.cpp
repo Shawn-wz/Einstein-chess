@@ -6,24 +6,25 @@
 #include "game.h"
 
 void printBoard(const GameState& game) {
-    // The terminal uses one-based coordinates in (column, row) order.
-    std::cout << "\nOpening board (column, row)\n";
-    std::cout << "     ";
-    for (int column = 0; column < BOARD_SIZE; ++column) {
-        std::cout << std::setw(4) << column + 1;
+    // Display one-based x coordinates across the top and y down the left.
+    constexpr int cellWidth = 4;
+    std::cout << "\nOpening board\n";
+    std::cout << "y\\x";
+    for (int col = 0; col < BOARD_SIZE; ++col) {
+        std::cout << std::setw(cellWidth) << col + 1;
     }
     std::cout << '\n';
 
     for (int row = 0; row < BOARD_SIZE; ++row) {
-        std::cout << "Row " << row + 1;
-        for (int column = 0; column < BOARD_SIZE; ++column) {
-            int piece = game.board[row][column];
+        std::cout << std::setw(3) << row + 1;
+        for (int col = 0; col < BOARD_SIZE; ++col) {
+            int piece = game.board[row][col];
             std::string label = ".";
             if (piece != 0) {
                 label = piece > 0 ? "R" : "B";
                 label += std::to_string(std::abs(piece));
             }
-            std::cout << std::setw(4) << label;
+            std::cout << std::setw(cellWidth) << label;
         }
         std::cout << '\n';
     }
