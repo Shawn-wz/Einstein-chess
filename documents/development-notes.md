@@ -34,6 +34,7 @@
 | `main.cpp` | 程序入口、终端交互和回合流程 |
 | `game.h`、`game.cpp` | 棋盘与走法的数据定义、游戏规则和状态更新 |
 | `ai.h`、`ai.cpp` | 加入独立电脑策略时存放选步逻辑 |
+| `build.ps1` | 编译脚本，生成 `build/Einstein-chess.exe` |
 | `README.md` | 中文项目介绍、编译和运行命令、操作方式 |
 | `guideline.md`、`rules.md` | 中文进度大纲和棋局规则，各自按需维护 |
 | `tests/` | 需要保存可重复运行的测试时再建立 |
@@ -41,12 +42,24 @@
 
 ## 本地编译与运行
 
-在项目根目录的 PowerShell 中执行以下命令。`-static` 将 MinGW 运行库链接进可执行文件，运行时无需在 `PATH` 中查找这些库。
+在项目根目录的 PowerShell 中执行以下命令。`build.ps1` 负责调用 `g++`，把三个源文件编译成 `build/Einstein-chess.exe`。
 
 ```powershell
-New-Item -ItemType Directory -Path build -Force | Out-Null
-g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp game.cpp ai.cpp -o build/Einstein-chess.exe
+.\build.ps1
 .\build\Einstein-chess.exe
+```
+
+脚本会自己创建 `build/` 目录；如果游戏正在运行，先结束进程，避免 Windows 锁住 exe 导致链接失败；编译失败时保留上一次的可执行文件。`-static` 将 MinGW 运行库链接进可执行文件，运行时无需在 `PATH` 中查找这些库。
+
+### 编译时为什么要换一个 PATH
+
+终端激活 Conda 后，提示符前会多出 `(base)`，此时 Conda 把 `anaconda3\Library\mingw-w64\bin` 排到 `PATH` 最前面。该目录里的 `libstdc++-6.dll` 和 `libwinpthread-1.dll` 与 MSYS2 的版本不兼容，编译器的子工具加载后直接退出，症状是退出码为 1 却没有任何报错。因此脚本编译时只用「编译器自己的 `bin` 加系统目录」组成 `PATH`，编译结束再还原；检测到这类冲突目录时会打印一行警告。
+
+不用脚本时可以自己调整 `PATH`，或者先退出 Conda 环境：
+
+```powershell
+$env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp game.cpp ai.cpp -o build/Einstein-chess.exe
 ```
 
 测试时可用 `.\build\Einstein-chess.exe --seed 42` 指定种子。种子可取 0 到 4294967295。同一版本的程序使用相同种子、阵营、玩家布阵和走法时，会复现电脑布阵、骰子点数和电脑走法。平时直接启动，程序通过 `std::random_device` 取得种子。
