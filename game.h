@@ -19,6 +19,9 @@ struct Move {
     Position to;
 };
 
+using OpeningSquares = std::array<Position, PIECES_PER_SIDE>;
+using OpeningOrder = std::array<int, PIECES_PER_SIDE>;
+
 // Map each surviving piece's signed ID to its position.
 using PiecePositions = std::unordered_map<int, Position>;
 
@@ -31,7 +34,11 @@ struct GameState {
     PiecePositions piecePositions;
 };
 
-GameState createGame(int playerSide);
+const OpeningSquares& getOpeningSquares(int side);
+
+// Each opening lists the piece numbers in that side's square order.
+GameState createGame(int playerSide, const OpeningOrder& redOpening,
+                     const OpeningOrder& blueOpening);
 std::vector<Move> getLegalMoves(const GameState& game, int die);
 
 // Apply a move from the legal move list for the current state.

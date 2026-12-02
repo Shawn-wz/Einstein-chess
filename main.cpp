@@ -1,9 +1,11 @@
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <numeric>
 #include <random>
 #include <sstream>
 #include <string>
@@ -37,9 +39,51 @@ void printBoard(const GameState& game) {
     }
 }
 
+void printPosition(Position position) {
+    std::cout << '(' << position.col + 1 << ", " << position.row + 1 << ')';
+}
+
 void printMove(const Move& move) {
-    std::cout << '(' << move.from.col + 1 << ", " << move.from.row + 1
-              << ") -> (" << move.to.col + 1 << ", " << move.to.row + 1 << ')';
+    printPosition(move.from);
+    std::cout << " -> ";
+    printPosition(move.to);
+}
+
+bool readOpeningOrder(int side, OpeningOrder& opening) {
+    std::cout << "\nOpening squares (x, y):";
+    for (Position square : getOpeningSquares(side)) {
+        std::cout << ' ';
+        printPosition(square);
+    }
+    std::cout << "\nEnter piece numbers 1-6 in that order, separated by spaces: ";
+
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        std::istringstream input(line);
+        std::array<bool, PIECES_PER_SIDE + 1> used{};
+        bool valid = true;
+        std::string token;
+        for (int& piece : opening) {
+            if (!(input >> token) || token.size() != 1) {
+                valid = false;
+                break;
+            }
+
+            piece = token[0] - '0';
+            if (piece < 1 || piece > PIECES_PER_SIDE || used[piece]) {
+                valid = false;
+                break;
+            }
+            used[piece] = true;
+        }
+
+        char extra;
+        if (valid && !(input >> extra)) {
+            return true;
+        }
+        std::cout << "Invalid opening. Enter each number from 1 to 6 once: ";
+    }
+    return false;
 }
 
 void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
@@ -113,7 +157,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // The player choose a side.
+    // Ask the player to choose a side.
     std::string choice;
     std::cout << "Choose your side (1 = Red, 2 = Blue): ";
     while (std::getline(std::cin, choice)) {
@@ -126,9 +170,23 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    // Start a game.
     int playerSide = choice == "1" ? RED : BLUE;
-    GameState game = createGame(playerSide);
+    OpeningOrder playerOpening;
+    if (!readOpeningOrder(playerSide, playerOpening)) {
+        return 0;
+    }
+
+    // Share one engine for the opening, dice rolls, and computer moves.
+    std::mt19937 randomEngine(seedValue);
+    OpeningOrder computerOpening;
+    std::iota(computerOpening.begin(), computerOpening.end(), 1);
+    std::shuffle(computerOpening.begin(), computerOpening.end(), randomEngine);
+
+    const OpeningOrder& redOpening =
+        playerSide == RED ? playerOpening : computerOpening;
+    const OpeningOrder& blueOpening =
+        playerSide == BLUE ? playerOpening : computerOpening;
+    GameState game = createGame(playerSide, redOpening, blueOpening);
     std::cout << "\nOpening board\n";
     printBoard(game);
 
@@ -138,8 +196,6 @@ int main(int argc, char* argv[]) {
               << (game.currentSide == game.playerSide ? "you" : "computer")
               << ").\n";
 
-    // Seed the engine once and roll once per turn.
-    std::mt19937 randomEngine(seedValue);
     std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
     while (true) {
         int die = rollDie(randomEngine);

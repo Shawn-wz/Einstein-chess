@@ -1,6 +1,18 @@
 #include "game.h"
 
+#include <cstddef>
+
 namespace {
+
+void placeOpening(GameState& game, int side, const OpeningOrder& opening) {
+    const OpeningSquares& squares = getOpeningSquares(side);
+    for (std::size_t i = 0; i < squares.size(); ++i) {
+        Position square = squares[i];
+        int piece = side * opening[i];
+        game.board[square.row][square.col] = piece;
+        game.piecePositions[piece] = square;
+    }
+}
 
 void addMovesForPiece(Position from, int step, std::vector<Move>& moves) {
     // A positive step moves right or down, and a negative step moves left or
@@ -18,26 +30,22 @@ void addMovesForPiece(Position from, int step, std::vector<Move>& moves) {
 
 } // namespace
 
-GameState createGame(int playerSide) {
-    // Use the sample opening from the course rules. Red always starts.
-    GameState game = {{{{1, 2, 3, 0, 0},
-                        {4, 5, 0, 0, 0},
-                        {6, 0, 0, 0, -4},
-                        {0, 0, 0, -5, -6},
-                        {0, 0, -3, -2, -1}}},
-                      playerSide,
-                      RED,
-                      {}};
+const OpeningSquares& getOpeningSquares(int side) {
+    // Read the rows top to bottom, and each row left to right.
+    static constexpr OpeningSquares red = {
+        {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {2, 0}}};
+    static constexpr OpeningSquares blue = {
+        {{2, 4}, {3, 3}, {3, 4}, {4, 2}, {4, 3}, {4, 4}}};
+    return side == RED ? red : blue;
+}
 
-    // Build the position table once from the opening board.
-    for (int row = 0; row < BOARD_SIZE; ++row) {
-        for (int col = 0; col < BOARD_SIZE; ++col) {
-            int piece = game.board[row][col];
-            if (piece != 0) {
-                game.piecePositions[piece] = {row, col};
-            }
-        }
-    }
+GameState createGame(int playerSide, const OpeningOrder& redOpening,
+                     const OpeningOrder& blueOpening) {
+    GameState game{};
+    game.playerSide = playerSide;
+    game.currentSide = RED;
+    placeOpening(game, RED, redOpening);
+    placeOpening(game, BLUE, blueOpening);
     return game;
 }
 
