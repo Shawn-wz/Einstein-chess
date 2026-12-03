@@ -3,8 +3,6 @@
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
@@ -17,95 +15,7 @@
 
 #include "ai.h"
 #include "game.h"
-
-// Keep the current roll with the local game so a turn can resume after rolling.
-struct LocalGame {
-    GameState state;
-    int die = 0; // Zero means the current turn has not rolled yet.
-};
-
-// Write a local game as JSON.
-// Use signed piece IDs on the board and store 0 as die before a roll.
-void writeSaveJson(std::ostream& output, const LocalGame& localGame) {
-    const GameState& game = localGame.state;
-    output << "{\n  \"board\": [\n";
-    for (int row = 0; row < BOARD_SIZE; ++row) {
-        output << "    [";
-        for (int col = 0; col < BOARD_SIZE; ++col) {
-            if (col > 0) {
-                output << ", ";
-            }
-            output << game.board[row][col];
-        }
-        output << (row + 1 == BOARD_SIZE ? "]\n" : "],\n");
-    }
-    output << "  ],\n"
-           << "  \"playerSide\": " << game.playerSide << ",\n"
-           << "  \"currentSide\": " << game.currentSide << ",\n"
-           << "  \"die\": " << localGame.die << "\n}\n";
-}
-
-// Publish a complete JSON save.
-// Write to temporaryFile first, and return false if writing or renaming fails.
-bool writeSaveFile(const LocalGame& localGame,
-                   const std::filesystem::path& temporaryFile,
-                   const std::filesystem::path& savePath) {
-    std::ofstream output(temporaryFile);
-    writeSaveJson(output, localGame);
-    output.close();
-
-    std::error_code error;
-    if (output) {
-        std::filesystem::rename(temporaryFile, savePath, error);
-    }
-    const bool saved = output && !error;
-    std::filesystem::remove(temporaryFile, error);
-    return saved;
-}
-
-// Save the current game in the first available numbered slot.
-// Return its path under save/, or std::nullopt if the save cannot be written.
-std::optional<std::filesystem::path> saveGame(const LocalGame& localGame) {
-    const std::filesystem::path saveDirectory = "save";
-    std::error_code error;
-    std::filesystem::create_directory(saveDirectory, error);
-    if (error) {
-        return std::nullopt;
-    }
-
-    for (int number = 1; ; ++number) {
-        const std::string filename = "save" + std::to_string(number) + ".json";
-        const auto savePath = saveDirectory / filename;
-        if (std::filesystem::exists(savePath, error)) {
-            continue;
-        }
-        if (error) {
-            return std::nullopt;
-        }
-
-        // Reserve this number while writing so two instances do not share it.
-        const auto temporaryDirectory = saveDirectory / (filename + ".tmp");
-        if (!std::filesystem::create_directory(temporaryDirectory, error)) {
-            if (error) {
-                return std::nullopt;
-            }
-            continue;
-        }
-
-        // Another instance may have finished this slot before we reserved it.
-        const bool occupied = std::filesystem::exists(savePath, error);
-        const bool saved = !error && !occupied &&
-            writeSaveFile(localGame, temporaryDirectory / filename, savePath);
-        std::filesystem::remove(temporaryDirectory, error);
-
-        if (saved) {
-            return savePath;
-        }
-        if (!occupied) {
-            return std::nullopt;
-        }
-    }
-}
+#include "save.h"
 
 // Display the current board.
 // Write it to stdout with one-based x labels above and y labels on the left.

@@ -39,6 +39,7 @@
 | `main.cpp` | 程序入口、终端交互和回合流程 |
 | `game.h`、`game.cpp` | 棋盘与走法的数据定义、游戏规则和状态更新 |
 | `ai.h`、`ai.cpp` | 加入独立电脑策略时存放选步逻辑 |
+| `save.h`、`save.cpp` | 本地对局状态、纯文本存盘 |
 | `build.ps1` | 编译脚本，生成 `build/Einstein-chess.exe` |
 | `README.md` | 中文项目介绍、编译和运行命令、操作方式 |
 | `guideline.md`、`rules.md` | 中文进度大纲和棋局规则，各自按需维护 |
@@ -47,7 +48,7 @@
 
 ## 本地编译与运行
 
-在项目根目录的 PowerShell 中执行以下命令。`build.ps1` 负责调用 `g++`，把三个源文件编译成 `build/Einstein-chess.exe`。
+在项目根目录的 PowerShell 中执行以下命令。`build.ps1` 负责调用 `g++`，把四个源文件编译成 `build/Einstein-chess.exe`。
 
 ```powershell
 .\build.ps1
@@ -55,6 +56,10 @@
 ```
 
 脚本会自己创建 `build/` 目录；如果游戏正在运行，先结束进程，避免 Windows 锁住 exe 导致链接失败；编译失败时保留上一次的可执行文件。`-static` 将 MinGW 运行库链接进可执行文件，运行时无需在 `PATH` 中查找这些库。
+
+主菜单选 `4` 存盘。存档位于程序工作目录的 `save/` 下，文件名为 `save1.txt`、`save2.txt` 等。
+
+存档第一行依次是玩家阵营、当前行动方和骰子点数，接下来的五行是棋盘。阵营用 `1` 表示红方、`-1` 表示蓝方，点数为 `0` 表示尚未掷骰。
 
 ### 编译时为什么要换一个 PATH
 
@@ -64,7 +69,7 @@
 
 ```powershell
 $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
-g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp game.cpp ai.cpp -o build/Einstein-chess.exe
+g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp game.cpp ai.cpp save.cpp -o build/Einstein-chess.exe
 ```
 
 测试时可用 `.\build\Einstein-chess.exe --seed 42` 指定种子。种子可取 0 到 4294967295。同一版本的程序使用相同种子、阵营、玩家布阵和走法时，会复现电脑布阵、骰子点数和电脑走法。平时直接启动，程序通过 `std::random_device` 取得种子。
