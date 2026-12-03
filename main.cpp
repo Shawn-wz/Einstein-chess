@@ -15,8 +15,8 @@
 #include "ai.h"
 #include "game.h"
 
+// Print the board with one-based x labels across the top and y labels down the left.
 void printBoard(const GameState& game) {
-    // Display one-based x coordinates across the top and y down the left.
     constexpr int cellWidth = 4;
     std::cout << "y\\x";
     for (int col = 0; col < BOARD_SIZE; ++col) {
@@ -39,16 +39,19 @@ void printBoard(const GameState& game) {
     }
 }
 
+// Convert an internal row and column to a one-based (x, y) coordinate.
 void printPosition(Position position) {
     std::cout << '(' << position.col + 1 << ", " << position.row + 1 << ')';
 }
 
+// Print the starting and ending squares of a move.
 void printMove(const Move& move) {
     printPosition(move.from);
     std::cout << " -> ";
     printPosition(move.to);
 }
 
+// Read a permutation of the piece numbers in the displayed square order.
 bool readOpeningOrder(int side, OpeningOrder& opening) {
     std::cout << "\nOpening squares (x, y):";
     for (Position square : getOpeningSquares(side)) {
@@ -63,6 +66,7 @@ bool readOpeningOrder(int side, OpeningOrder& opening) {
         std::array<bool, PIECES_PER_SIDE + 1> used{};
         bool valid = true;
         std::string token;
+        // Require one digit per token and reject repeated piece numbers.
         for (int& piece : opening) {
             if (!(input >> token) || token.size() != 1) {
                 valid = false;
@@ -86,6 +90,7 @@ bool readOpeningOrder(int side, OpeningOrder& opening) {
     return false;
 }
 
+// List the eligible pieces and number their legal moves for selection.
 void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
     // A piece can appear as the starting square of several legal moves.
     std::array<bool, PIECES_PER_SIDE + 1> eligible{};
@@ -111,6 +116,7 @@ void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
     }
 }
 
+// Read a valid move number, or return zero when input ends.
 int readMoveNumber(int moveCount) {
     std::string line;
     std::cout << "Choose a move (1-" << moveCount << "): ";
@@ -127,6 +133,7 @@ int readMoveNumber(int moveCount) {
     return 0;
 }
 
+// Play and display a move, then report whether it ended the game.
 bool playMove(GameState& game, const Move& move) {
     applyMove(game, move);
     bool won = hasWon(game);
@@ -140,13 +147,16 @@ bool playMove(GameState& game, const Move& move) {
     return won;
 }
 
+// Accept a complete decimal value that fits in an unsigned 32-bit seed.
 bool parseSeed(const std::string& text, std::uint32_t& seedValue) {
     const char* end = text.data() + text.size();
     const auto result = std::from_chars(text.data(), end, seedValue);
     return result.ec == std::errc{} && result.ptr == end;
 }
 
+// Run one local game between the player and the computer.
 int main(int argc, char* argv[]) {
+    // Use a supplied seed for repeatable runs or obtain one from random_device.
     std::uint32_t seedValue;
     if (argc == 1) {
         std::random_device seed;
@@ -170,6 +180,7 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
+    // Read the player's arrangement for the chosen corner.
     int playerSide = choice == "1" ? RED : BLUE;
     OpeningOrder playerOpening;
     if (!readOpeningOrder(playerSide, playerOpening)) {
@@ -178,10 +189,12 @@ int main(int argc, char* argv[]) {
 
     // Share one engine for the opening, dice rolls, and computer moves.
     std::mt19937 randomEngine(seedValue);
+    // Fill the computer's opening with 1 through 6 before shuffling it.
     OpeningOrder computerOpening;
     std::iota(computerOpening.begin(), computerOpening.end(), 1);
     std::shuffle(computerOpening.begin(), computerOpening.end(), randomEngine);
 
+    // Assign both openings by color so the game can start with red.
     const OpeningOrder& redOpening =
         playerSide == RED ? playerOpening : computerOpening;
     const OpeningOrder& blueOpening =
@@ -196,6 +209,7 @@ int main(int argc, char* argv[]) {
               << (game.currentSide == game.playerSide ? "you" : "computer")
               << ").\n";
 
+    // Roll once per turn, then select from the legal moves for that roll.
     std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
     while (true) {
         int die = rollDie(randomEngine);
@@ -218,6 +232,7 @@ int main(int argc, char* argv[]) {
             move = chooseRandomMove(moves, randomEngine);
         }
 
+        // Check for a win before handing the turn to the other side.
         if (playMove(game, move)) {
             break;
         }
