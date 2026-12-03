@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "game.h"
+#include "save.h"
 
 // Display the board on stdout with one-based x and y labels.
 void printBoard(const GameState& game);
@@ -26,7 +27,10 @@ bool readRollCommand();
 // Read a move number from stdin. Return 0 for M/m or input failure.
 int readMoveNumber(int moveCount);
 
-// List save numbers on stdout and read a selection from stdin.
-// Return an empty result if there are no saves, the choice is invalid,
-// the player cancels, or reading fails.
-std::optional<int> readSaveNumber(const std::vector<int>& numbers);
+// Display the save list on stdout and read a listed number from stdin.
+// Return an empty result if there are no saves, the player cancels, or reading fails.
+std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves);
+
+// Preview the saved board and turn on stdout, then ask for confirmation on stdin.
+// Return true if the player confirms, or false on cancellation or input failure.
+bool confirmLoadSave(int number, const LocalGame& game);

@@ -1,7 +1,10 @@
 #include "console.h"
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
+#include <ctime>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -21,6 +24,23 @@ bool parseNumber(const std::string& line, int& number) {
 // Write one-based (x, y) to stdout without adding a newline.
 void printPosition(Position position) {
     std::cout << '(' << position.col + 1 << ", " << position.row + 1 << ')';
+}
+
+// Display a save's modification time on stdout in local time, or print "Unknown".
+void printSaveTime(const std::optional<std::filesystem::file_time_type>& modified) {
+    if (modified) {
+        using std::chrono::system_clock;
+        using FileClock = std::filesystem::file_time_type::clock;
+        // In C++17, translate the file clock using the two clocks' current readings.
+        const auto systemTime = system_clock::now() + (*modified - FileClock::now());
+        const auto seconds = std::chrono::round<std::chrono::seconds>(systemTime);
+        const std::time_t timestamp = system_clock::to_time_t(seconds);
+        if (const std::tm* local = std::localtime(&timestamp)) {
+            std::cout << std::put_time(local, "%Y-%m-%d %H:%M:%S");
+            return;
+        }
+    }
+    std::cout << "Unknown";
 }
 
 } // namespace
@@ -178,29 +198,65 @@ std::optional<int> readPlayerSide() {
     return std::nullopt;
 }
 
-// Ask which saved game to open.
-// Print available numbers and read one from stdin. Return std::nullopt if no
-// saves exist, the choice is invalid, the player cancels, or reading fails.
-std::optional<int> readSaveNumber(const std::vector<int>& numbers) {
-    if (numbers.empty()) {
+// Display the save list and ask which game to preview.
+// Print save details on stdout and retry invalid selections from stdin.
+// Return std::nullopt if there are no saves, the player cancels, or reading fails.
+std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves) {
+    if (saves.empty()) {
         std::cout << "No saves found.\n";
         return std::nullopt;
     }
 
-    std::cout << "\nAvailable saves:";
-    for (int number : numbers) {
-        std::cout << ' ' << number;
+    std::cout << "\nAvailable saves (last saved in local time)\n";
+    for (const SaveInfo& save : saves) {
+        std::cout << "Save " << save.number << " | ";
+        printSaveTime(save.modified);
+        if (save.playerSide) {
+            std::cout << " | You play " << (*save.playerSide == RED ? "Red" : "Blue");
+        } else {
+            std::cout << " | Unreadable or invalid";
+        }
+        std::cout << '\n';
     }
-    std::cout << "\nEnter a save number or M for the main menu: ";
 
+    std::cout << "Enter a save number to preview or M for the main menu: ";
     std::string line;
-    if (!std::getline(std::cin, line) || line == "M" || line == "m") {
-        return std::nullopt;
+    while (std::getline(std::cin, line) && line != "M" && line != "m") {
+        int number;
+        if (parseNumber(line, number) &&
+            std::any_of(saves.begin(), saves.end(),
+                        [number](const SaveInfo& save) { return save.number == number; })) {
+            return number;
+        }
+        std::cout << "Invalid save number. Enter a listed number or M: ";
     }
-    int number;
-    if (!parseNumber(line, number) || number <= 0) {
-        std::cout << "Invalid save number.\n";
-        return std::nullopt;
+    return std::nullopt;
+}
+
+// Show the saved board and turn before replacing the current game.
+// Print the preview on stdout and read Y/N from stdin. Return true for Y/y,
+// or false for N/n, an empty line, or a failed read.
+bool confirmLoadSave(int number, const LocalGame& game) {
+    std::cout << "\nSave " << number << " preview\n";
+    printBoard(game.state);
+    std::cout << "To move: " << (game.state.currentSide == RED ? "Red" : "Blue")
+              << "\nDie: ";
+    if (game.die == 0) {
+        std::cout << "Not rolled\n";
+    } else {
+        std::cout << game.die << '\n';
     }
-    return number;
+
+    std::cout << "Load this save? (y/N): ";
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (line == "Y" || line == "y") {
+            return true;
+        }
+        if (line.empty() || line == "N" || line == "n") {
+            return false;
+        }
+        std::cout << "Enter Y to load or N to cancel: ";
+    }
+    return false;
 }

@@ -173,7 +173,7 @@ int main(int argc, char* argv[]) {
             }
             continue;
         } else if (choice == "5") {
-            const auto number = readSaveNumber(getSaveNumbers());
+            const auto number = readSaveNumber(listSaves());
             if (!number) {
                 continue;
             }
@@ -181,6 +181,9 @@ int main(int argc, char* argv[]) {
             if (!loadedGame) {
                 std::cout << "Could not load save " << *number
                           << ". The file is missing, unreadable, or invalid.\n";
+                continue;
+            }
+            if (!confirmLoadSave(*number, *loadedGame)) {
                 continue;
             }
 
@@ -191,7 +194,7 @@ int main(int argc, char* argv[]) {
             continue;
         }
 
-        if (choice == "2" || choice == "5") {
+        if (choice == "2") {
             std::cout << "\nCurrent board\n";
             printBoard(currentGame->state);
         }

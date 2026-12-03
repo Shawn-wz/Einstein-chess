@@ -12,13 +12,20 @@ struct LocalGame {
     int die = 0; // Zero means the current turn has not rolled yet.
 };
 
+// Describe a numbered save file. Missing fields mean the time or game could not be read.
+struct SaveInfo {
+    int number;
+    std::optional<std::filesystem::file_time_type> modified;
+    std::optional<int> playerSide;
+};
+
 // Save the current game in the first available numbered slot.
 // Return its path under save/, or std::nullopt if writing fails.
 std::optional<std::filesystem::path> saveGame(const LocalGame& localGame);
 
-// List the numbered files in the save directory.
-// Return their numbers in ascending order.
-std::vector<int> getSaveNumbers();
+// Read the numbered files in the save directory for display.
+// Return newest first, with unknown times last and ties ordered by save number.
+std::vector<SaveInfo> listSaves();
 
 // Load the game saved under the given number.
 // Return a restored game, or std::nullopt for an invalid number or unreadable save.

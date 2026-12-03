@@ -132,10 +132,10 @@ std::optional<std::filesystem::path> saveGame(const LocalGame& localGame) {
     }
 }
 
-// List numbers with an existing save file.
-// Return the numbers in ascending order.
-std::vector<int> getSaveNumbers() {
-    std::vector<int> numbers;
+// Read the numbered save files and their list details.
+// Return newest first, with unknown times last and ties ordered by save number.
+std::vector<SaveInfo> listSaves() {
+    std::vector<SaveInfo> saves;
     std::error_code error;
     const std::filesystem::directory_iterator end;
     for (std::filesystem::directory_iterator entry(SAVE_DIRECTORY, error);
@@ -155,11 +155,24 @@ std::vector<int> getSaveNumbers() {
         const auto result = std::from_chars(first, last, number);
         if (result.ec == std::errc{} && result.ptr == last && number > 0 &&
             *first != '0') {
-            numbers.push_back(number);
+            SaveInfo save{number, std::nullopt, std::nullopt};
+            const auto modified = entry->last_write_time(fileError);
+            if (!fileError) {
+                save.modified = modified;
+            }
+            if (const auto game = loadGame(number)) {
+                save.playerSide = game->state.playerSide;
+            }
+            saves.push_back(save);
         }
     }
-    std::sort(numbers.begin(), numbers.end());
-    return numbers;
+    std::sort(saves.begin(), saves.end(), [](const SaveInfo& left, const SaveInfo& right) {
+        if (left.modified != right.modified) {
+            return left.modified > right.modified;
+        }
+        return left.number < right.number;
+    });
+    return saves;
 }
 
 // Restore one game from its save file.
