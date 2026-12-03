@@ -9,8 +9,10 @@
 
 namespace {
 
-// Rebuild a fresh game and read the die from the current move request.
-// Return false if the color, die, or board is invalid.
+// Rebuild the game from the judge's current move request.
+// Pass a fresh GameState. Set the bot's side and the side to move, copy the
+// board, and rebuild the position table. Store the judge's roll in die.
+// Return false for an invalid color, die, or board. Use the outputs only on success.
 bool readMoveRequest(const Json::Value& request, GameState& game, int& die) {
     const Json::Value& color = request["color"];
     const Json::Value& dice = request["dice"];
@@ -26,9 +28,12 @@ bool readMoveRequest(const Json::Value& request, GameState& game, int& die) {
         return false;
     }
 
-    // The request gives our color, and it is our turn to move.
+    // Map the judge's colors (0 red, 1 blue) to our side constants.
+    // A move request always arrives on the bot's turn.
     game.playerSide = botColor == 0 ? RED : BLUE;
     game.currentSide = game.playerSide;
+
+    // The judge sends the full board, so rebuild the position table from it.
     for (int row = 0; row < BOARD_SIZE; ++row) {
         const Json::Value& boardRow = board[row];
         if (!boardRow.isArray() || boardRow.size() != BOARD_SIZE) {
@@ -44,6 +49,7 @@ bool readMoveRequest(const Json::Value& request, GameState& game, int& die) {
                 return false;
             }
             game.board[row][col] = piece;
+            // Skip empty squares and reject duplicate signed piece IDs.
             if (piece != 0 &&
                 !game.piecePositions.emplace(piece, Position{row, col}).second) {
                 return false;
@@ -55,8 +61,9 @@ bool readMoveRequest(const Json::Value& request, GameState& game, int& die) {
 
 } // namespace
 
-// Read the current Botzone request and handle its phase.
-// Return 0 after writing a response, or 1 if no response was written.
+// Handle one Botzone request.
+// Read one JSON line from stdin. Write one JSON line to stdout and return 0
+// on success. On failure, report the reason to stderr and return 1.
 int main() {
     std::string line;
     Json::Value input;
@@ -67,7 +74,7 @@ int main() {
         return 1;
     }
 
-    // The current request is the one that has no matching response yet.
+    // Each completed turn has one response. The final request is still pending.
     const Json::Value& requests = input["requests"];
     const Json::Value& responses = input["responses"];
     if (!requests.isArray() || !responses.isArray() || requests.empty() ||
@@ -78,7 +85,7 @@ int main() {
 
     const Json::Value& request = requests[responses.size()];
     if (request.isObject() && request["phase"] == "layout") {
-        // Each number corresponds to the square at the same index in region.
+        // Place pieces 1 through 6 in the order of the judge's region.
         Json::Value layout(Json::arrayValue);
         for (int piece = 1; piece <= 6; ++piece) {
             layout.append(piece);
@@ -98,16 +105,19 @@ int main() {
             return 1;
         }
 
+        // Reuse the local game's rules with the judge's die roll.
         const std::vector<Move> moves = getLegalMoves(game, die);
         if (moves.empty()) {
             std::cerr << "No legal Botzone move.\n";
             return 1;
         }
+
+        // Pick uniformly from the nonempty list of legal moves.
         std::random_device seed;
         std::mt19937 randomEngine(seed());
         const Move move = chooseRandomMove(moves, randomEngine);
 
-        // Botzone uses x for the row and y for the column.
+        // Encode zero-based squares with the row in x and the column in y.
         Json::Value output;
         Json::Value& response = output["response"];
         response["x0"] = move.from.row;

@@ -95,6 +95,12 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp b
 
 标准输出应只有一行 `{"response":{"layout":[1,2,3,4,5,6]}}`。依赖的用法见 [Botzone JsonCpp 文档](https://wiki.botzone.org.cn/index.php?title=JSONCPP)。
 
+### 生成 Botzone 提交源码
+
+在项目根目录运行 `.\package-botzone.ps1`，生成 `build/Botzone-submission.cpp`。它包含平台入口、棋规和随机选步，保留平台提供的 `jsoncpp/json.h` 引用。修改源码后重新生成提交文件。
+
+在「我的 Bot」中为 EinStein 创建版本，选择 C++17 并提交 `Botzone-submission.cpp`。编译通过后，在 EinStein 游戏桌中分别测试执红和执蓝。回放时切换到调试模式，核对双方布阵和走子应答。随机选步可能与本地结果不同，验收时检查平台接受的走法是否合法。
+
 ## Git 分支
 
 - `main` 保持可编译、可运行，随时可以用于演示。改注释、修文档和经过验证的小修可以直接提交到 `main`。
