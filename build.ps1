@@ -1,5 +1,5 @@
-# Build the local game, the AI match tool, or the position search tool.
-# Usage: .\build.ps1 [-Match | -Search]
+# Build the local game or one of the AI tools.
+# Usage: .\build.ps1 [-Match | -Search | -Sample]
 #
 # The build runs with a minimal PATH: only the compiler's own bin directory plus
 # the Windows system directories. Other toolchains on PATH (Conda's
@@ -8,13 +8,13 @@
 # before the MSYS2 directory, g++ loads the wrong version and dies with exit
 # code 1 without printing anything.
 
-param([switch]$Match, [switch]$Search)
+param([switch]$Match, [switch]$Search, [switch]$Sample)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $flags = @('-std=c++17', '-Wall', '-Wextra', '-Wpedantic', '-static')
-if ($Match -and $Search) {
-    throw 'Choose either -Match or -Search.'
+if (($Match -and $Search) -or ($Sample -and ($Match -or $Search))) {
+    throw 'Choose at most one of -Match, -Search, and -Sample.'
 }
 if ($Match) {
     $program = 'Einstein-match'
@@ -23,12 +23,16 @@ if ($Match) {
     $program = 'Einstein-search'
     $sources = @('tests/search.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
     $flags += '-I.'
+} elseif ($Sample) {
+    $program = 'Einstein-sample'
+    $sources = @('training/export_sample.cpp', 'training/sample.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+    $flags += '-I.'
 } else {
     $program = 'Einstein-chess'
     $sources = @('main.cpp', 'console.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 }
-if ($Match -or $Search) {
-    # Optimize the build for evaluating search and move time.
+if ($Match -or $Search -or $Sample) {
+    # Optimize the AI tools for running search and measuring move time.
     $flags += '-O2'
 }
 $buildDir = Join-Path $root 'build'

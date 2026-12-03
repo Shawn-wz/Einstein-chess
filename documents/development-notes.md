@@ -9,10 +9,11 @@
 - 在一段逻辑有明确职责，或同一条规则确实需要复用时，再提取函数。保持 `main` 的回合流程容易追踪，棋盘更新和合法走法判断集中在游戏规则代码中。
 - 用熟悉的语法表达逻辑。自定义模板、复杂的继承层次和难读的链式调用会增加阅读成本，常规功能优先用普通函数和简单的数据结构实现。
 - 文件名、目录名和代码注释使用英文。README、开发大纲、规则说明等文档的正文使用中文，代码标识符和命令保留原样。
+- 定义 Python 函数时，必须为每个参数和返回值写类型注解。有默认值的参数也要标注。没有返回值时写 `-> None`。
 
 ### 注释
 
-- 每个函数的注释以一句简短的英文开头，概括函数的整体功能。公开函数也在头文件的声明处说明调用约定，方便调用时查阅。
+- 每个 C++ 函数的注释和每个 Python 函数的文档字符串都以一句简短的英文开头，概括函数的整体功能。C++ 的公开函数也在头文件的声明处说明调用约定，方便调用时查阅。
 - 说明返回值的含义，尤其是 `false`、`0` 或 `std::nullopt` 在该函数中表示什么。函数读写终端或文件时，指出读写的内容及来源或去向。函数通过引用参数写入结果或修改状态时，说明会更新哪些数据。必要时写明调用前提。
 - 为每个主要功能块添加必要的英文注释。遇到需要解释的实现，简要说明关键规则或原因，例如续局时怎样沿用已掷出的点数。循环递增等直观操作由代码本身表达。
 
@@ -42,8 +43,9 @@
 | `ai.h`、`ai.cpp` | 电脑选步策略和局面评分 |
 | `match.cpp` | 电脑策略自动对局和统计 |
 | [tests/search.cpp](../tests/search.cpp) | 手工核对单个局面的各候选走法分数 |
+| `training/` | 导出单个局面的训练样本并在 Python 中读取 |
 | `save.h`、`save.cpp` | 本地对局状态、纯文本存盘和读盘 |
-| `build.ps1` | 编译脚本，生成本地游戏、对局工具或搜索工具 |
+| `build.ps1` | 编译脚本，生成本地游戏或 AI 工具 |
 | `README.md` | 中文项目介绍、编译和运行命令、操作方式 |
 | `guideline.md`、`rules.md` | 中文进度大纲和棋局规则，各自按需维护 |
 | [experiment-results.md](experiment-results.md) | 对局评测设置、复现命令和实验结果 |
@@ -102,6 +104,29 @@ Get-Content .\save\save1.txt | .\build\Einstein-search.exe 2
 ```
 
 工具先输出 `best fromX fromY toX toY`，再为每个候选输出一行 `move fromX fromY toX toY score`。坐标从 1 开始。
+
+### 导出单个训练样本
+
+`Einstein-sample.exe` 的两个参数依次为搜索深度和非负整数对局 ID。输入沿用搜索工具的纯文本局面格式，需要给出已掷出的骰点。下面用深度 3 导出对局 `42` 的一条样本，并通过管道交给 Python。`conda run` 加上 `--no-capture-output` 后，Python 可以读取管道输入。
+
+```powershell
+.\build.ps1 -Sample
+$position = @'
+1 1 1
+0 0 0 0 0
+0 0 0 0 0
+0 0 0 0 0
+0 0 0 1 -2
+0 0 0 0 0
+'@
+$sample = $position | .\build\Einstein-sample.exe 3 42
+$sample | conda run --no-capture-output -n einstein-ai python .\training\read_sample.py --temperature 1.0
+$sample | conda run --no-capture-output -n einstein-ai python .\training\read_sample.py --mode hard
+```
+
+C++ 每次输出一行 JSON，包含 `game_id`、`board`、`side`、`die`、`legal_actions`、`action_scores` 和 `immediate_win_actions`。`action_scores` 和 `legal_actions` 按相同顺序排列，`immediate_win_actions` 保存所有走完立即获胜的动作编号。棋盘按行保存原来的带符号棋子编号。动作编号为 `3 × (棋子编号 − 1) + 方向编号`，横、竖、斜依次为 `0`、`1`、`2`，红蓝方向沿用棋规。
+
+Python 读取后补上 `best_actions`，以及长度为 18 的 `legal_mask` 和 `target_policy`。有立即获胜动作时，两种模式都在这些动作间均分概率。其余局面的 `best_actions` 记录与最高搜索分相差至多 `1e-9` 的动作。默认 `--mode soft` 对合法动作分数做 softmax，`--temperature` 默认为 `1.0`，须为有限正数。使用 `--mode hard` 时，标签概率均分给 `best_actions`。上面的示例含有立即获胜的动作，因此两种模式会给出相同标签。
 
 ## Git 分支
 
