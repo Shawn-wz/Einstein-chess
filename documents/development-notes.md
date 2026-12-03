@@ -75,6 +75,27 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp console.cpp game.cpp ai
 
 测试时可用 `.\build\Einstein-chess.exe --seed 42` 指定种子。种子可取 0 到 4294967295。同一版本的程序使用相同种子、阵营、玩家布阵和走法时，会复现电脑布阵、骰子点数和电脑走法。平时直接启动，程序通过 `std::random_device` 取得种子。
 
+## Git 分支
+
+- `main` 保持可编译、可运行，随时可以用于演示。改注释、修文档和经过验证的小修可以直接提交到 `main`。
+- 需要分几步实现和测试的功能，从 `main` 开短期功能分支，例如 `feature/botzone`。一个分支围绕一个目标，可以按逻辑拆成多次可验证的提交。
+- 需要比较效果后再决定是否采用的方案，放到实验分支，例如 `experiment/self-play`。根据测试结果决定是否合并。平时优先一次推进一个功能分支。
+
+工作区干净时，从 `main` 创建功能分支。
+
+```powershell
+git switch main
+git switch -c feature/botzone
+```
+
+功能完成后，先编译并运行相关用例，确认改动已提交，再合回 `main`。合并成功后可以删除已合并的功能分支。
+
+```powershell
+git switch main
+git merge --ff-only feature/botzone
+git branch -d feature/botzone
+```
+
 ## 每轮协作
 
 - 一轮围绕一个能演示的目标展开，把改动控制在相关文件中。规则有歧义时，先对照课程要求，并说明本次采用的解释。
