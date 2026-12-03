@@ -1,5 +1,5 @@
-# Build Einstein-chess into build\Einstein-chess.exe
-# Usage: in the project root, run  .\build.ps1
+# Build the local game, or use -Match to build the AI match tool.
+# Usage: .\build.ps1 [-Match]
 #
 # The build runs with a minimal PATH: only the compiler's own bin directory plus
 # the Windows system directories. Other toolchains on PATH (Conda's
@@ -8,12 +8,23 @@
 # before the MSYS2 directory, g++ loads the wrong version and dies with exit
 # code 1 without printing anything.
 
+param([switch]$Match)
+
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$sources = @('main.cpp', 'console.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+$flags = @('-std=c++17', '-Wall', '-Wextra', '-Wpedantic', '-static')
+if ($Match) {
+    $program = 'Einstein-match'
+    $sources = @('match.cpp', 'game.cpp', 'ai.cpp')
+    # Use an optimized build when measuring strategy time.
+    $flags += '-O2'
+} else {
+    $program = 'Einstein-chess'
+    $sources = @('main.cpp', 'console.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+}
 $buildDir = Join-Path $root 'build'
-$exe = Join-Path $buildDir 'Einstein-chess.exe'
-$temp = Join-Path $buildDir 'Einstein-chess.new.exe'
+$exe = Join-Path $buildDir "$program.exe"
+$temp = Join-Path $buildDir "$program.new.exe"
 
 # 1. Locate g++: PATH first, then the usual MSYS2 install directories, so the
 #    script also works in terminals that do not inherit the MSYS2 PATH entry.
@@ -47,13 +58,13 @@ foreach ($dir in ($env:PATH -split ';')) {
     }
 }
 
-# 3. The linker cannot create build\Einstein-chess.exe if build\ is missing.
+# 3. The linker needs the output directory to exist.
 New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
 
 # 4. A running program locks the exe on Windows, so stop it before linking.
-$running = Get-Process -Name 'Einstein-chess' -ErrorAction SilentlyContinue
+$running = Get-Process -Name $program -ErrorAction SilentlyContinue
 if ($running) {
-    Write-Host 'Stopping running Einstein-chess.exe ...'
+    Write-Host "Stopping running $program.exe ..."
     $running | Stop-Process -Force
     Start-Sleep -Milliseconds 300
 }
@@ -62,7 +73,7 @@ if ($running) {
 $originalPath = $env:PATH
 try {
     $env:PATH = $minimalPath
-    & $gxx -std=c++17 -Wall -Wextra -Wpedantic -static $sources -o $temp
+    & $gxx @flags @sources -o $temp
     $code = $LASTEXITCODE
 } finally {
     $env:PATH = $originalPath
@@ -73,7 +84,7 @@ if ($code -ne 0) {
     Write-Host ''
     Write-Host 'Reproduce the failure by hand with the same minimal PATH:' -ForegroundColor Yellow
     Write-Host "  `$env:PATH = '$minimalPath'"
-    Write-Host "  & '$gxx' -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp console.cpp game.cpp ai.cpp save.cpp -o build\probe.exe"
+    Write-Host "  & '$gxx' $flags $sources -o build\probe.exe"
     Write-Host 'If MSYS2 was just installed or half-updated, finish it with:' -ForegroundColor Yellow
     Write-Host '  C:\msys64\usr\bin\bash -lc "pacman -Syu"   (then reopen the terminal)'
     exit $code
