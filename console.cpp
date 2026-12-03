@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <ctime>
 #include <iomanip>
@@ -68,12 +69,16 @@ void printSaveTime(const std::optional<std::filesystem::file_time_type>& modifie
     std::cout << "Unknown";
 }
 
-// Preview a saved board, the side to move, and the die on stdout.
+// Preview a saved board with its winner or the pending turn on stdout.
 void printSavePreview(int number, const LocalGame& game) {
     std::cout << "\nSave " << number << " preview\n";
     printBoard(game.state);
-    std::cout << "To move: " << (game.state.currentSide == RED ? "Red" : "Blue")
-              << "\nDie: ";
+    const char* side = game.state.currentSide == RED ? "Red" : "Blue";
+    if (hasWon(game.state)) {
+        std::cout << side << " wins!\n";
+        return;
+    }
+    std::cout << "To move: " << side << "\nDie: ";
     if (game.die == 0) {
         std::cout << "Not rolled\n";
     } else {
@@ -214,10 +219,69 @@ TurnInput readMoveCommand(int moveCount) {
                          "), U to undo, or M for the main menu: ", moveCount);
 }
 
-// Pause at the final board and return true only if the player requests undo.
-bool readUndoAfterWin() {
-    return readTurnInput("Press U to undo or Enter/M for the main menu: ").action ==
-           TurnAction::Undo;
+// Read a command at the final board, retrying invalid input.
+// An empty line or failed read returns to the main menu.
+FinishAction readFinishAction() {
+    std::string line;
+    std::cout << "\nFinished game\nS. Save game\nR. Replay\nU. Undo\n"
+              << "Enter/M. Main menu\nChoose S, R, U, or Enter/M: ";
+    while (std::getline(std::cin, line) && !line.empty() && line != "m" && line != "M") {
+        if (line == "s" || line == "S") {
+            return FinishAction::Save;
+        }
+        if (line == "r" || line == "R") {
+            return FinishAction::Replay;
+        }
+        if (line == "u" || line == "U") {
+            return FinishAction::Undo;
+        }
+        std::cout << "Invalid command. Choose S, R, U, or Enter/M: ";
+    }
+    return FinishAction::Menu;
+}
+
+// Display the position after step moves. Step zero shows the starting board.
+// Advance or go back on stdin until the player returns or input ends.
+void replayGame(const LocalGame& game) {
+    const auto& history = game.history;
+    std::size_t step = 0;
+    std::string line;
+    while (true) {
+        std::cout << "\nReplay " << step << '/' << history.size() << '\n';
+        if (step > 0) {
+            const TurnRecord& turn = history[step - 1];
+            std::cout << (turn.before.currentSide == RED ? "Red" : "Blue")
+                      << " rolled " << turn.die << " and moved ";
+            printMove(turn.move);
+            std::cout << '\n';
+        }
+        printBoard(step < history.size() ? history[step].before : game.state);
+        if (step == history.size() && hasWon(game.state)) {
+            std::cout << (game.state.currentSide == RED ? "Red" : "Blue") << " wins!\n";
+        } else if (history.empty()) {
+            std::cout << "No moves recorded.\n";
+        }
+
+        std::cout << "Enter/N for next, P for previous, or M to return: ";
+        if (!std::getline(std::cin, line) || line == "m" || line == "M") {
+            return;
+        }
+        if (line.empty() || line == "n" || line == "N") {
+            if (step < history.size()) {
+                ++step;
+            } else {
+                std::cout << "Already at the last position.\n";
+            }
+        } else if (line == "p" || line == "P") {
+            if (step > 0) {
+                --step;
+            } else {
+                std::cout << "Already at the first position.\n";
+            }
+        } else {
+            std::cout << "Invalid replay command.\n";
+        }
+    }
 }
 
 // Ask the player to choose a side.
@@ -238,7 +302,7 @@ std::optional<int> readPlayerSide() {
 // Prompt on stdout and retry invalid input from stdin. Return Cancel for M/m or EOF.
 SaveAction readSaveAction() {
     std::cout << "\nSave game\n1. Create new save\n2. Overwrite existing save\n"
-              << "M. Main menu\nChoose 1, 2, or M: ";
+              << "M. Back\nChoose 1, 2, or M: ";
     std::string line;
     while (std::getline(std::cin, line) && line != "M" && line != "m") {
         if (line == "1") {
@@ -270,6 +334,9 @@ std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves,
         printSaveTime(save.modified);
         if (save.playerSide) {
             std::cout << " | You play " << (*save.playerSide == RED ? "Red" : "Blue");
+            if (save.winner) {
+                std::cout << " | " << (*save.winner == RED ? "Red" : "Blue") << " won";
+            }
         } else {
             std::cout << " | Unreadable or invalid";
         }
@@ -283,7 +350,7 @@ std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves,
     if (hasDefault) {
         std::cout << "Press Enter to select save " << *defaultNumber << ".\n";
     }
-    std::cout << "Enter a save number to preview or M for the main menu: ";
+    std::cout << "Enter a save number to preview or M to go back: ";
     std::string line;
     while (std::getline(std::cin, line) && line != "M" && line != "m") {
         if (line.empty() && hasDefault) {
@@ -300,12 +367,12 @@ std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves,
     return std::nullopt;
 }
 
-// Show the saved board and turn before replacing the current game.
+// Show the saved board before loading it or opening it for replay.
 // Print the preview on stdout and read Y/N from stdin. Return true for Y/y,
 // or false for N/n, an empty line, or a failed read.
-bool confirmLoadSave(int number, const LocalGame& game) {
+bool confirmOpenSave(const char* action, int number, const LocalGame& game) {
     printSavePreview(number, game);
-    std::cout << "Load this save? (y/N): ";
+    std::cout << action << " this save? (y/N): ";
     return readConfirmation();
 }
 

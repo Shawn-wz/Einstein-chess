@@ -2,14 +2,26 @@
 
 #include <filesystem>
 #include <optional>
+#include <random>
 #include <vector>
 
 #include "game.h"
 
-// Store the local game and the roll needed to resume its current turn.
+// Record one move and the position just before it. Only player moves need an
+// engine checkpoint because undo always returns to a player turn.
+struct TurnRecord {
+    GameState before;
+    Move move;
+    int die;
+    std::optional<std::mt19937> randomEngine;
+};
+
+// Store the current position, pending roll, and history of a local game.
 struct LocalGame {
     GameState state;
     int die = 0; // Zero means the current turn has not rolled yet.
+    std::vector<TurnRecord> history;
+    std::mt19937 randomEngine;
 };
 
 // Describe a numbered save file. Missing fields mean the time or game could not be read.
@@ -17,6 +29,7 @@ struct SaveInfo {
     int number;
     std::optional<std::filesystem::file_time_type> modified;
     std::optional<int> playerSide;
+    std::optional<int> winner;
 };
 
 // Save the current game in the first available numbered slot.
@@ -36,5 +49,5 @@ bool deleteSave(int number);
 std::vector<SaveInfo> listSaves();
 
 // Load the game saved under the given number.
-// Return a restored game, or std::nullopt for an invalid number or unreadable save.
+// Return std::nullopt for an invalid number or unreadable save.
 std::optional<LocalGame> loadGame(int number);

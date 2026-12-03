@@ -34,8 +34,13 @@ TurnAction readRollCommand();
 // Ask the player to choose a numbered move, undo, or return to the menu.
 TurnInput readMoveCommand(int moveCount);
 
-// Ask whether to undo a finished game. Return true only for U/u.
-bool readUndoAfterWin();
+enum class FinishAction { Save, Replay, Undo, Menu };
+
+// Ask what to do after a game ends. Return Menu on Enter, M/m, or EOF.
+FinishAction readFinishAction();
+
+// Browse the recorded positions on stdout without changing the game.
+void replayGame(const LocalGame& game);
 
 enum class SaveAction { Create, Overwrite, Cancel };
 
@@ -49,9 +54,9 @@ SaveAction readSaveAction();
 std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves,
                                   std::optional<int> defaultNumber = std::nullopt);
 
-// Preview the saved board and turn on stdout, then ask for confirmation on stdin.
+// Preview the saved board and ask the player to confirm loading or replaying it.
 // Return true if the player confirms, or false on cancellation or input failure.
-bool confirmLoadSave(int number, const LocalGame& game);
+bool confirmOpenSave(const char* action, int number, const LocalGame& game);
 
 // Preview the target and show the requested overwrite or delete action on stdout.
 // Report if the target cannot be previewed.

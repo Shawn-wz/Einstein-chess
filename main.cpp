@@ -2,6 +2,7 @@
 #include <charconv>
 #include <cstdint>
 #include <iostream>
+#include <iterator>
 #include <numeric>
 #include <optional>
 #include <random>
@@ -15,24 +16,22 @@
 #include "game.h"
 #include "save.h"
 
-// Record a player turn after its roll and before its move.
-struct TurnSnapshot {
-    LocalGame game;
-    std::mt19937 randomEngine;
-};
-
-// Restore and remove the most recent player turn from history.
+// Restore the latest player turn and remove it and any later computer moves.
 // Print the restored board or report that no move can be undone.
-void undoMove(LocalGame& game, std::mt19937& randomEngine,
-              std::vector<TurnSnapshot>& history) {
-    if (history.empty()) {
+void undoMove(LocalGame& game) {
+    auto& history = game.history;
+    const auto turn = std::find_if(history.rbegin(), history.rend(), [](const TurnRecord& record) {
+        return record.randomEngine.has_value();
+    });
+    if (turn == history.rend()) {
         std::cout << "No player move to undo.\n";
         return;
     }
 
-    game = std::move(history.back().game);
-    randomEngine = history.back().randomEngine;
-    history.pop_back();
+    game.state = std::move(turn->before);
+    game.die = turn->die;
+    game.randomEngine = *turn->randomEngine;
+    history.erase(std::prev(turn.base()), history.end());
     std::cout << "\nMove undone. Restored board\n";
     printBoard(game.state);
 }
@@ -54,12 +53,11 @@ bool playMove(GameState& game, const Move& move) {
 }
 
 // Run the turns of a local game.
-// Read commands from stdin and display play on stdout. Update localGame in place,
-// record player turns in history, and use randomEngine for rolls and computer moves.
-// Return true when the player leaves a finished game, or false when play is paused.
-bool playGame(LocalGame& localGame, std::mt19937& randomEngine,
-              std::vector<TurnSnapshot>& history) {
+// Read commands from stdin, record each move, and display play on stdout.
+// Return true at a win, or false when play is paused.
+bool playGame(LocalGame& localGame) {
     GameState& game = localGame.state;
+    std::mt19937& randomEngine = localGame.randomEngine;
     std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
     while (true) {
         const bool playerTurn = game.currentSide == game.playerSide;
@@ -71,7 +69,7 @@ bool playGame(LocalGame& localGame, std::mt19937& randomEngine,
                     return false;
                 }
                 if (action == TurnAction::Undo) {
-                    undoMove(localGame, randomEngine, history);
+                    undoMove(localGame);
                     continue;
                 }
             }
@@ -86,6 +84,7 @@ bool playGame(LocalGame& localGame, std::mt19937& randomEngine,
         const std::vector<Move> moves = getLegalMoves(game, localGame.die);
 
         Move move;
+        std::optional<std::mt19937> checkpoint;
         if (playerTurn) {
             printMoveChoices(game, moves);
             const TurnInput input = readMoveCommand(static_cast<int>(moves.size()));
@@ -93,24 +92,21 @@ bool playGame(LocalGame& localGame, std::mt19937& randomEngine,
                 return false;
             }
             if (input.action == TurnAction::Undo) {
-                undoMove(localGame, randomEngine, history);
+                undoMove(localGame);
                 continue;
             }
-            // Keep the current roll so retrying this turn offers the same pieces.
-            history.push_back({localGame, randomEngine});
+            // Resume this player turn with the same roll and subsequent random draws.
+            checkpoint = randomEngine;
             move = moves[input.moveNumber - 1];
         } else {
             move = chooseRandomMove(moves, randomEngine);
         }
 
+        localGame.history.push_back({game, move, localGame.die, std::move(checkpoint)});
         // Finish the turn and switch sides only if the game continues.
         const bool won = playMove(game, move);
         localGame.die = 0;
         if (won) {
-            if (!history.empty() && readUndoAfterWin()) {
-                undoMove(localGame, randomEngine, history);
-                continue;
-            }
             return true;
         }
         game.currentSide = -game.currentSide;
@@ -152,7 +148,7 @@ std::optional<LocalGame> startNewGame(std::mt19937& randomEngine) {
         playerSide == RED ? playerOpening : computerOpening;
     const OpeningOrder& blueOpening =
         playerSide == BLUE ? playerOpening : computerOpening;
-    LocalGame localGame{createGame(playerSide, redOpening, blueOpening)};
+    LocalGame localGame{createGame(playerSide, redOpening, blueOpening), 0, {}, randomEngine};
     const GameState& game = localGame.state;
     std::cout << "\nOpening board\n";
     printBoard(game);
@@ -190,6 +186,30 @@ void saveCurrentGame(const LocalGame& game, std::optional<int> loadedSaveNumber)
     }
 }
 
+// Run or resume a game, keeping its final board available for terminal actions.
+// Saving and replaying return to the finish menu. Undo resumes play if successful.
+void playCurrentGame(LocalGame& game, std::optional<int> loadedSaveNumber) {
+    while (true) {
+        if (!hasWon(game.state) && !playGame(game)) {
+            return;
+        }
+
+        switch (readFinishAction()) {
+        case FinishAction::Save:
+            saveCurrentGame(game, loadedSaveNumber);
+            break;
+        case FinishAction::Replay:
+            replayGame(game);
+            break;
+        case FinishAction::Undo:
+            undoMove(game);
+            break;
+        case FinishAction::Menu:
+            return;
+        }
+    }
+}
+
 // Run the game's command-line interface.
 // Read commands from stdin and display the menu and game on stdout. Return 0
 // after Exit or a failed stdin read. For invalid arguments, print usage to
@@ -206,23 +226,21 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Share the engine across openings, dice rolls, and computer moves.
+    // Carry the engine between games. The active game keeps its own state for saving.
     std::mt19937 randomEngine(seedValue);
     std::optional<LocalGame> currentGame;
     std::optional<int> loadedSaveNumber;
-    std::vector<TurnSnapshot> history;
     while (std::cin) {
         std::cout << "\nMain menu\n1. New game\n2. Continue\n3. Save game\n"
-                  << "4. Load game\n5. Delete save\n6. Exit\nChoose 1-6: ";
+                  << "4. Load game\n5. Delete save\n6. Replay save\n7. Exit\nChoose 1-7: ";
         std::string choice;
-        if (!std::getline(std::cin, choice) || choice == "6") {
+        if (!std::getline(std::cin, choice) || choice == "7") {
             break;
         }
 
         if (choice == "1") {
             currentGame = startNewGame(randomEngine);
             loadedSaveNumber.reset();
-            history.clear();
             if (!currentGame) {
                 break;
             }
@@ -238,7 +256,7 @@ int main(int argc, char* argv[]) {
                 saveCurrentGame(*currentGame, loadedSaveNumber);
             }
             continue;
-        } else if (choice == "4") {
+        } else if (choice == "4" || choice == "6") {
             const auto number = readSaveNumber(listSaves());
             if (!number) {
                 continue;
@@ -249,13 +267,18 @@ int main(int argc, char* argv[]) {
                           << ". The file is missing, unreadable, or invalid.\n";
                 continue;
             }
-            if (!confirmLoadSave(*number, *loadedGame)) {
+            // Finished saves open in replay mode and leave any paused game alone.
+            const bool replay = choice == "6" || hasWon(loadedGame->state);
+            if (!confirmOpenSave(replay ? "Replay" : "Load", *number, *loadedGame)) {
+                continue;
+            }
+            if (replay) {
+                replayGame(*loadedGame);
                 continue;
             }
 
             currentGame = std::move(loadedGame);
             loadedSaveNumber = number;
-            history.clear();
             std::cout << "\nLoaded save " << *number << ".\n";
         } else if (choice == "5") {
             const auto number = readSaveNumber(listSaves());
@@ -272,7 +295,7 @@ int main(int argc, char* argv[]) {
             }
             continue;
         } else {
-            std::cout << "Invalid menu choice. Enter a number from 1 to 6.\n";
+            std::cout << "Invalid menu choice. Enter a number from 1 to 7.\n";
             continue;
         }
 
@@ -282,10 +305,11 @@ int main(int argc, char* argv[]) {
         }
 
         // Keep paused games available and clear finished games.
-        if (playGame(*currentGame, randomEngine, history)) {
+        playCurrentGame(*currentGame, loadedSaveNumber);
+        randomEngine = currentGame->randomEngine;
+        if (hasWon(currentGame->state)) {
             currentGame.reset();
             loadedSaveNumber.reset();
-            history.clear();
         }
     }
     return 0;

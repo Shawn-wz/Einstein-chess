@@ -6,11 +6,13 @@
 #include <iomanip>
 #include <string>
 #include <system_error>
+#include <utility>
 
 namespace {
 
 constexpr char SAVE_DIRECTORY[] = "save";
 constexpr char SAVE_EXTENSION[] = ".txt";
+constexpr char SAVE_FORMAT[] = "EinsteinChessReplay1";
 
 enum class SaveResult { Written, Unavailable, Failed };
 
@@ -32,14 +34,27 @@ std::filesystem::path temporarySaveDirectory(std::filesystem::path savePath) {
 bool writeSaveFile(const LocalGame& localGame,
                    const std::filesystem::path& temporaryFile,
                    const std::filesystem::path& savePath) {
-    const GameState& game = localGame.state;
+    const auto& history = localGame.history;
+    const GameState& start = history.empty() ? localGame.state : history.front().before;
     std::ofstream output(temporaryFile);
-    output << game.playerSide << ' ' << game.currentSide << ' ' << localGame.die << '\n';
-    for (const auto& row : game.board) {
+    output << SAVE_FORMAT << '\n';
+    output << start.playerSide << ' ' << start.currentSide << ' '
+           << localGame.die << ' ' << history.size() << '\n';
+    for (const auto& row : start.board) {
         for (int piece : row) {
             output << std::setw(3) << piece;
         }
         output << '\n';
+    }
+    // The starting board and moves reconstruct every later board on load.
+    output << localGame.randomEngine << '\n';
+    for (const TurnRecord& turn : history) {
+        const Move& move = turn.move;
+        output << turn.die << ' ' << move.from.row << ' ' << move.from.col << ' '
+               << move.to.row << ' ' << move.to.col << '\n';
+        if (turn.randomEngine) {
+            output << *turn.randomEngine << '\n';
+        }
     }
     output.close();
 
@@ -78,14 +93,8 @@ SaveResult writeSaveToSlot(const LocalGame& localGame,
     return result;
 }
 
-// Read a saved game and rebuild its piece positions.
-// Read the turn data followed by the board. Return false for invalid data.
-bool readSaveData(std::istream& input, LocalGame& localGame) {
-    GameState& game = localGame.state;
-    if (!(input >> game.playerSide >> game.currentSide >> localGame.die)) {
-        return false;
-    }
-
+// Read a board, building its position table and rejecting duplicate piece IDs.
+bool readBoard(std::istream& input, GameState& game) {
     for (int row = 0; row < BOARD_SIZE; ++row) {
         for (int col = 0; col < BOARD_SIZE; ++col) {
             int& piece = game.board[row][col];
@@ -100,17 +109,15 @@ bool readSaveData(std::istream& input, LocalGame& localGame) {
         }
     }
 
-    input >> std::ws;
-    return input.eof() && !input.bad();
+    return true;
 }
 
-// Check that a saved game represents a turn still in progress.
-// Return false for invalid sides, an invalid roll, or a winner on either side.
-bool canResume(LocalGame& localGame) {
-    GameState& game = localGame.state;
+// Validate the starting position and the saved position's pending roll.
+// A game history must begin before either side has won.
+bool canStartFrom(GameState& game, int die) {
     if ((game.playerSide != RED && game.playerSide != BLUE) ||
         (game.currentSide != RED && game.currentSide != BLUE) ||
-        localGame.die < 0 || localGame.die > PIECES_PER_SIDE || hasWon(game)) {
+        die < 0 || die > PIECES_PER_SIDE || hasWon(game)) {
         return false;
     }
 
@@ -119,6 +126,61 @@ bool canResume(LocalGame& localGame) {
     const bool opponentWon = hasWon(game);
     game.currentSide = -game.currentSide;
     return !opponentWon;
+}
+
+// Read a move and its optional player checkpoint, then reconstruct the next board.
+// Reject illegal moves before applying them to the current position.
+bool readTurn(std::istream& input, LocalGame& game) {
+    int die;
+    Move move;
+    if (!(input >> die >> move.from.row >> move.from.col >> move.to.row >> move.to.col)) {
+        return false;
+    }
+    const auto legalMoves = getLegalMoves(game.state, die);
+    const bool legal = std::any_of(legalMoves.begin(), legalMoves.end(), [&](const Move& legalMove) {
+        return move.from.row == legalMove.from.row && move.from.col == legalMove.from.col &&
+               move.to.row == legalMove.to.row && move.to.col == legalMove.to.col;
+    });
+    if (!legal) {
+        return false;
+    }
+
+    TurnRecord turn{game.state, move, die, std::nullopt};
+    if (game.state.currentSide == game.state.playerSide && !(input >> turn.randomEngine.emplace())) {
+        return false;
+    }
+    game.history.push_back(std::move(turn));
+    applyMove(game.state, move);
+    if (!hasWon(game.state)) {
+        game.state.currentSide = -game.state.currentSide;
+    }
+    return true;
+}
+
+// Read a save and rebuild its snapshots by replaying its legal moves.
+bool readSaveData(std::istream& input, LocalGame& game) {
+    std::string format;
+    if (!(input >> format) || format != SAVE_FORMAT) {
+        return false;
+    }
+
+    int turnCount;
+    if (!(input >> game.state.playerSide >> game.state.currentSide >> game.die >> turnCount) ||
+        turnCount < 0 ||
+        !readBoard(input, game.state) || !canStartFrom(game.state, game.die)) {
+        return false;
+    }
+    if (!(input >> game.randomEngine)) {
+        return false;
+    }
+    for (int i = 0; i < turnCount; ++i) {
+        if (hasWon(game.state) || !readTurn(input, game)) {
+            return false;
+        }
+    }
+
+    input >> std::ws;
+    return input.eof() && !input.bad() && (game.die == 0 || !hasWon(game.state));
 }
 
 } // namespace
@@ -203,13 +265,16 @@ std::vector<SaveInfo> listSaves() {
         const auto result = std::from_chars(first, last, number);
         if (result.ec == std::errc{} && result.ptr == last && number > 0 &&
             *first != '0') {
-            SaveInfo save{number, std::nullopt, std::nullopt};
+            SaveInfo save{number, std::nullopt, std::nullopt, std::nullopt};
             const auto modified = entry->last_write_time(fileError);
             if (!fileError) {
                 save.modified = modified;
             }
             if (const auto game = loadGame(number)) {
                 save.playerSide = game->state.playerSide;
+                if (hasWon(game->state)) {
+                    save.winner = game->state.currentSide;
+                }
             }
             saves.push_back(save);
         }
@@ -231,7 +296,7 @@ std::optional<LocalGame> loadGame(int number) {
     }
     std::ifstream input(savePathForNumber(number), std::ios::binary);
     LocalGame localGame{};
-    if (!input || !readSaveData(input, localGame) || !canResume(localGame)) {
+    if (!input || !readSaveData(input, localGame)) {
         return std::nullopt;
     }
     return localGame;
