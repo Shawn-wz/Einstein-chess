@@ -37,6 +37,7 @@
 | 文件或目录 | 用途 |
 | --- | --- |
 | `main.cpp` | 程序入口、主菜单和回合流程 |
+| `botzone.cpp` | Botzone 独立入口，读取裁判请求并输出 JSON 应答 |
 | `console.h`、`console.cpp` | 棋盘与走法显示、终端输入校验 |
 | `game.h`、`game.cpp` | 棋盘与走法的数据定义、游戏规则和状态更新 |
 | `ai.h`、`ai.cpp` | 加入独立电脑策略时存放选步逻辑 |
@@ -74,6 +75,25 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp console.cpp game.cpp ai
 ```
 
 测试时可用 `.\build\Einstein-chess.exe --seed 42` 指定种子。种子可取 0 到 4294967295。同一版本的程序使用相同种子、阵营、玩家布阵和走法时，会复现电脑布阵、骰子点数和电脑走法。平时直接启动，程序通过 `std::random_device` 取得种子。
+
+### 单独编译 Botzone 入口
+
+Botzone 入口使用平台提供的 JsonCpp。首次编译时，在项目根目录执行以下 PowerShell 命令，将本地编译依赖放入 `build/`。
+
+```powershell
+New-Item -ItemType Directory -Path build\botzone-jsoncpp -Force | Out-Null
+curl.exe -fL https://www.botzone.org.cn/static/JsonCPP_modified2.zip -o build\botzone-jsoncpp.zip
+tar.exe -xf build\botzone-jsoncpp.zip -C build\botzone-jsoncpp
+```
+
+使用与本地程序相同的 g++ 环境，单独编译 `botzone.cpp`，再向它传入一条布阵请求。
+
+```powershell
+g++ -std=c++17 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp botzone.cpp -o build/Botzone.exe
+'{"requests":[{"phase":"layout","color":0,"region":[[0,0],[0,1],[0,2],[1,0],[1,1],[2,0]]}],"responses":[]}' | .\build\Botzone.exe
+```
+
+标准输出应只有一行 `{"response":{"layout":[1,2,3,4,5,6]}}`。依赖的用法见 [Botzone JsonCpp 文档](https://wiki.botzone.org.cn/index.php?title=JSONCPP)。
 
 ## Git 分支
 
