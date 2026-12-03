@@ -1,6 +1,9 @@
 #include <iostream>
+#include <random>
 #include <string>
+#include <vector>
 
+#include "ai.h"
 #include "game.h"
 #include "jsoncpp/json.h"
 
@@ -53,7 +56,7 @@ bool readMoveRequest(const Json::Value& request, GameState& game, int& die) {
 } // namespace
 
 // Read the current Botzone request and handle its phase.
-// Return 0 after writing a layout response, or 1 if no response was written.
+// Return 0 after writing a response, or 1 if no response was written.
 int main() {
     std::string line;
     Json::Value input;
@@ -94,8 +97,25 @@ int main() {
             std::cerr << "Invalid Botzone move request.\n";
             return 1;
         }
-        std::cerr << "Botzone move responses are not implemented yet.\n";
-        return 1;
+
+        const std::vector<Move> moves = getLegalMoves(game, die);
+        if (moves.empty()) {
+            std::cerr << "No legal Botzone move.\n";
+            return 1;
+        }
+        std::random_device seed;
+        std::mt19937 randomEngine(seed());
+        const Move move = chooseRandomMove(moves, randomEngine);
+
+        // Botzone uses x for the row and y for the column.
+        Json::Value output;
+        Json::Value& response = output["response"];
+        response["x0"] = move.from.row;
+        response["y0"] = move.from.col;
+        response["x1"] = move.to.row;
+        response["y1"] = move.to.col;
+        std::cout << Json::FastWriter().write(output);
+        return 0;
     }
 
     std::cerr << "Unsupported Botzone request phase.\n";

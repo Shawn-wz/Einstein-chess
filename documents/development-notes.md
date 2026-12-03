@@ -86,10 +86,10 @@ curl.exe -fL https://www.botzone.org.cn/static/JsonCPP_modified2.zip -o build\bo
 tar.exe -xf build\botzone-jsoncpp.zip -C build\botzone-jsoncpp
 ```
 
-使用与本地程序相同的 g++ 环境，单独编译 `botzone.cpp`，再向它传入一条布阵请求。
+使用与本地程序相同的 g++ 环境，将 Botzone 入口与棋规、选步模块一起编译，再向它传入一条布阵请求。
 
 ```powershell
-g++ -std=c++17 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp botzone.cpp -o build/Botzone.exe
+g++ -std=c++17 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp botzone.cpp game.cpp ai.cpp -o build/Botzone.exe
 '{"requests":[{"phase":"layout","color":0,"region":[[0,0],[0,1],[0,2],[1,0],[1,1],[2,0]]}],"responses":[]}' | .\build\Botzone.exe
 ```
 
