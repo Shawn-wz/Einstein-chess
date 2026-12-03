@@ -36,7 +36,8 @@
 
 | 文件或目录 | 用途 |
 | --- | --- |
-| `main.cpp` | 程序入口、终端交互和回合流程 |
+| `main.cpp` | 程序入口、主菜单和回合流程 |
+| `console.h`、`console.cpp` | 棋盘与走法显示、终端输入校验 |
 | `game.h`、`game.cpp` | 棋盘与走法的数据定义、游戏规则和状态更新 |
 | `ai.h`、`ai.cpp` | 加入独立电脑策略时存放选步逻辑 |
 | `save.h`、`save.cpp` | 本地对局状态、纯文本存盘和读盘 |
@@ -48,7 +49,7 @@
 
 ## 本地编译与运行
 
-在项目根目录的 PowerShell 中执行以下命令。`build.ps1` 负责调用 `g++`，把四个源文件编译成 `build/Einstein-chess.exe`。
+在项目根目录的 PowerShell 中执行以下命令。`build.ps1` 负责调用 `g++`，把五个源文件编译成 `build/Einstein-chess.exe`。
 
 ```powershell
 .\build.ps1
@@ -69,7 +70,7 @@
 
 ```powershell
 $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
-g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp game.cpp ai.cpp save.cpp -o build/Einstein-chess.exe
+g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp console.cpp game.cpp ai.cpp save.cpp -o build/Einstein-chess.exe
 ```
 
 测试时可用 `.\build\Einstein-chess.exe --seed 42` 指定种子。种子可取 0 到 4294967295。同一版本的程序使用相同种子、阵营、玩家布阵和走法时，会复现电脑布阵、骰子点数和电脑走法。平时直接启动，程序通过 `std::random_device` 取得种子。

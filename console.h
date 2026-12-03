@@ -1,0 +1,32 @@
+#pragma once
+
+#include <optional>
+#include <vector>
+
+#include "game.h"
+
+// Display the board on stdout with one-based x and y labels.
+void printBoard(const GameState& game);
+
+// Display a move on stdout in one-based (x, y) coordinates.
+void printMove(const Move& move);
+
+// Display eligible pieces and numbered moves on stdout.
+void printMoveChoices(const GameState& game, const std::vector<Move>& moves);
+
+// Ask the player to choose a side. Return RED or BLUE, or an empty result on input failure.
+std::optional<int> readPlayerSide();
+
+// Read the opening arrangement from stdin. Return true if opening was filled successfully.
+bool readOpeningOrder(int side, OpeningOrder& opening);
+
+// Ask the player to roll or pause. Return true for Enter, or false for M/m or input failure.
+bool readRollCommand();
+
+// Read a move number from stdin. Return 0 for M/m or input failure.
+int readMoveNumber(int moveCount);
+
+// List save numbers on stdout and read a selection from stdin.
+// Return an empty result if there are no saves, the choice is invalid,
+// the player cancels, or reading fails.
+std::optional<int> readSaveNumber(const std::vector<int>& numbers);

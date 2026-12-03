@@ -10,7 +10,7 @@
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$sources = @('main.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+$sources = @('main.cpp', 'console.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 $buildDir = Join-Path $root 'build'
 $exe = Join-Path $buildDir 'Einstein-chess.exe'
 $temp = Join-Path $buildDir 'Einstein-chess.new.exe'
@@ -73,7 +73,7 @@ if ($code -ne 0) {
     Write-Host ''
     Write-Host 'Reproduce the failure by hand with the same minimal PATH:' -ForegroundColor Yellow
     Write-Host "  `$env:PATH = '$minimalPath'"
-    Write-Host "  & '$gxx' -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp game.cpp ai.cpp save.cpp -o build\probe.exe"
+    Write-Host "  & '$gxx' -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp console.cpp game.cpp ai.cpp save.cpp -o build\probe.exe"
     Write-Host 'If MSYS2 was just installed or half-updated, finish it with:' -ForegroundColor Yellow
     Write-Host '  C:\msys64\usr\bin\bash -lc "pacman -Syu"   (then reopen the terminal)'
     exit $code
