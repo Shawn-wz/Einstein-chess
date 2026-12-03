@@ -1,10 +1,59 @@
 #include <iostream>
 #include <string>
 
+#include "game.h"
 #include "jsoncpp/json.h"
 
-// Read the current Botzone request and write its layout response to stdout.
-// Return 1 for malformed input or an unsupported phase.
+namespace {
+
+// Rebuild a fresh game and read the die from the current move request.
+// Return false if the color, die, or board is invalid.
+bool readMoveRequest(const Json::Value& request, GameState& game, int& die) {
+    const Json::Value& color = request["color"];
+    const Json::Value& dice = request["dice"];
+    const Json::Value& board = request["board"];
+    if (!color.isInt() || !dice.isInt() || !board.isArray() ||
+        board.size() != BOARD_SIZE) {
+        return false;
+    }
+
+    const int botColor = color.asInt();
+    die = dice.asInt();
+    if (botColor < 0 || botColor > 1 || die < 1 || die > PIECES_PER_SIDE) {
+        return false;
+    }
+
+    // The request gives our color, and it is our turn to move.
+    game.playerSide = botColor == 0 ? RED : BLUE;
+    game.currentSide = game.playerSide;
+    for (int row = 0; row < BOARD_SIZE; ++row) {
+        const Json::Value& boardRow = board[row];
+        if (!boardRow.isArray() || boardRow.size() != BOARD_SIZE) {
+            return false;
+        }
+        for (int col = 0; col < BOARD_SIZE; ++col) {
+            const Json::Value& cell = boardRow[col];
+            if (!cell.isInt()) {
+                return false;
+            }
+            const int piece = cell.asInt();
+            if (piece < -PIECES_PER_SIDE || piece > PIECES_PER_SIDE) {
+                return false;
+            }
+            game.board[row][col] = piece;
+            if (piece != 0 &&
+                !game.piecePositions.emplace(piece, Position{row, col}).second) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+// Read the current Botzone request and handle its phase.
+// Return 0 after writing a layout response, or 1 if no response was written.
 int main() {
     std::string line;
     Json::Value input;
@@ -36,6 +85,17 @@ int main() {
         output["response"]["layout"] = layout;
         std::cout << Json::FastWriter().write(output);
         return 0;
+    }
+
+    if (request.isObject() && request["phase"] == "move") {
+        GameState game{};
+        int die;
+        if (!readMoveRequest(request, game, die)) {
+            std::cerr << "Invalid Botzone move request.\n";
+            return 1;
+        }
+        std::cerr << "Botzone move responses are not implemented yet.\n";
+        return 1;
     }
 
     std::cerr << "Unsupported Botzone request phase.\n";
