@@ -20,6 +20,12 @@ std::filesystem::path savePathForNumber(int number) {
         ("save" + std::to_string(number) + SAVE_EXTENSION);
 }
 
+// Build the temporary directory path used to reserve a numbered save slot.
+std::filesystem::path temporarySaveDirectory(std::filesystem::path savePath) {
+    savePath += ".tmp";
+    return savePath;
+}
+
 // Publish a complete text save.
 // Write and close temporaryFile before renaming it to savePath.
 // Return false if writing or renaming fails.
@@ -51,8 +57,7 @@ bool writeSaveFile(const LocalGame& localGame,
 // writer holds the slot or the target does not match the requested operation.
 SaveResult writeSaveToSlot(const LocalGame& localGame,
                            const std::filesystem::path& savePath, bool overwrite) {
-    auto temporaryDirectory = savePath;
-    temporaryDirectory += ".tmp";
+    const auto temporaryDirectory = temporarySaveDirectory(savePath);
     std::error_code error;
     if (!std::filesystem::create_directory(temporaryDirectory, error)) {
         return error ? SaveResult::Failed : SaveResult::Unavailable;
@@ -152,6 +157,27 @@ std::optional<std::filesystem::path> saveGame(const LocalGame& localGame) {
 bool overwriteSave(const LocalGame& localGame, int number) {
     return number > 0 &&
         writeSaveToSlot(localGame, savePathForNumber(number), true) == SaveResult::Written;
+}
+
+// Delete an existing numbered file from the save directory.
+// Return false if the slot is invalid, busy, or cannot be deleted.
+bool deleteSave(int number) {
+    if (number <= 0) {
+        return false;
+    }
+
+    // Use the same reservation as saving so the slot cannot be written at the same time.
+    const auto path = savePathForNumber(number);
+    const auto temporaryDirectory = temporarySaveDirectory(path);
+    std::error_code error;
+    if (!std::filesystem::create_directory(temporaryDirectory, error)) {
+        return false;
+    }
+
+    const bool removed = std::filesystem::is_regular_file(path, error) &&
+        std::filesystem::remove(path, error);
+    std::filesystem::remove(temporaryDirectory, error);
+    return removed;
 }
 
 // Read the numbered save files and their list details.

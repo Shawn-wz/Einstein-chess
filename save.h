@@ -27,6 +27,10 @@ std::optional<std::filesystem::path> saveGame(const LocalGame& localGame);
 // Return true on success, or false if the slot is missing, busy, or unwritable.
 bool overwriteSave(const LocalGame& localGame, int number);
 
+// Remove the numbered save file from the save directory.
+// Return true if removed, or false if the number is invalid or the file cannot be removed.
+bool deleteSave(int number);
+
 // Read the numbered files in the save directory for display.
 // Return newest first, with unknown times last and ties ordered by save number.
 std::vector<SaveInfo> listSaves();

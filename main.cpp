@@ -138,7 +138,7 @@ void saveCurrentGame(const LocalGame& game, std::optional<int> loadedSaveNumber)
         }
     } else if (action == SaveAction::Overwrite) {
         const auto number = readSaveNumber(listSaves(), loadedSaveNumber);
-        if (!number || !confirmOverwriteSave(*number, loadGame(*number))) {
+        if (!number || !confirmSaveChange("Overwrite", *number, loadGame(*number))) {
             return;
         }
 
@@ -172,7 +172,7 @@ int main(int argc, char* argv[]) {
     std::optional<int> loadedSaveNumber;
     while (std::cin) {
         std::cout << "\nMain menu\n1. New game\n2. Continue\n3. Exit\n"
-                  << "4. Save game\n5. Load game\nChoose 1-5: ";
+                  << "4. Save game\n5. Load game\n6. Delete save\nChoose 1-6: ";
         std::string choice;
         if (!std::getline(std::cin, choice) || choice == "3") {
             break;
@@ -214,8 +214,22 @@ int main(int argc, char* argv[]) {
             currentGame = std::move(loadedGame);
             loadedSaveNumber = number;
             std::cout << "\nLoaded save " << *number << ".\n";
+        } else if (choice == "6") {
+            const auto number = readSaveNumber(listSaves());
+            if (!number || !confirmSaveChange("Delete", *number, loadGame(*number))) {
+                continue;
+            }
+            if (deleteSave(*number)) {
+                if (loadedSaveNumber == number) {
+                    loadedSaveNumber.reset();
+                }
+                std::cout << "Save " << *number << " deleted.\n";
+            } else {
+                std::cout << "Could not delete save " << *number << ".\n";
+            }
+            continue;
         } else {
-            std::cout << "Invalid menu choice. Enter a number from 1 to 5.\n";
+            std::cout << "Invalid menu choice. Enter a number from 1 to 6.\n";
             continue;
         }
 

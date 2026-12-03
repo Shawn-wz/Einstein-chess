@@ -302,14 +302,14 @@ bool confirmLoadSave(int number, const LocalGame& game) {
     return readConfirmation();
 }
 
-// Show the overwrite target on stdout, then read Y/N from stdin.
+// Show the target preview or a preview failure on stdout, then read Y/N from stdin.
 // Return true for Y/y, or false on cancellation or input failure.
-bool confirmOverwriteSave(int number, const std::optional<LocalGame>& game) {
+bool confirmSaveChange(const char* action, int number, const std::optional<LocalGame>& game) {
     if (game) {
         printSavePreview(number, *game);
     } else {
         std::cout << "\nCould not preview save " << number << ".\n";
     }
-    std::cout << "Overwrite save " << number << "? (y/N): ";
+    std::cout << action << " save " << number << "? (y/N): ";
     return readConfirmation();
 }

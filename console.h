@@ -43,6 +43,7 @@ std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves,
 // Return true if the player confirms, or false on cancellation or input failure.
 bool confirmLoadSave(int number, const LocalGame& game);
 
-// Preview the overwrite target on stdout, or report that it cannot be previewed.
+// Preview the target and show the requested overwrite or delete action on stdout.
+// Report if the target cannot be previewed.
 // Read confirmation from stdin and return true only if the player confirms.
-bool confirmOverwriteSave(int number, const std::optional<LocalGame>& game);
+bool confirmSaveChange(const char* action, int number, const std::optional<LocalGame>& game);
