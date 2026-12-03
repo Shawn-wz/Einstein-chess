@@ -43,6 +43,35 @@ void printSaveTime(const std::optional<std::filesystem::file_time_type>& modifie
     std::cout << "Unknown";
 }
 
+// Preview a saved board, the side to move, and the die on stdout.
+void printSavePreview(int number, const LocalGame& game) {
+    std::cout << "\nSave " << number << " preview\n";
+    printBoard(game.state);
+    std::cout << "To move: " << (game.state.currentSide == RED ? "Red" : "Blue")
+              << "\nDie: ";
+    if (game.die == 0) {
+        std::cout << "Not rolled\n";
+    } else {
+        std::cout << game.die << '\n';
+    }
+}
+
+// Read Y/N from stdin and retry invalid answers with a prompt on stdout.
+// Return true for Y/y, or false for N/n, an empty line, or a failed read.
+bool readConfirmation() {
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (line == "Y" || line == "y") {
+            return true;
+        }
+        if (line.empty() || line == "N" || line == "n") {
+            return false;
+        }
+        std::cout << "Enter Y to confirm or N to cancel: ";
+    }
+    return false;
+}
+
 } // namespace
 
 // Display the current board.
@@ -198,16 +227,37 @@ std::optional<int> readPlayerSide() {
     return std::nullopt;
 }
 
+// Show the save menu and read the player's action.
+// Prompt on stdout and retry invalid input from stdin. Return Cancel for M/m or EOF.
+SaveAction readSaveAction() {
+    std::cout << "\nSave game\n1. Create new save\n2. Overwrite existing save\n"
+              << "M. Main menu\nChoose 1, 2, or M: ";
+    std::string line;
+    while (std::getline(std::cin, line) && line != "M" && line != "m") {
+        if (line == "1") {
+            return SaveAction::Create;
+        }
+        if (line == "2") {
+            return SaveAction::Overwrite;
+        }
+        std::cout << "Invalid save action. Choose 1, 2, or M: ";
+    }
+    return SaveAction::Cancel;
+}
+
 // Display the save list and ask which game to preview.
-// Print save details on stdout and retry invalid selections from stdin.
+// Print save details on stdout and retry invalid selections from stdin. An empty
+// line uses defaultNumber when it is listed.
 // Return std::nullopt if there are no saves, the player cancels, or reading fails.
-std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves) {
+std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves,
+                                  std::optional<int> defaultNumber) {
     if (saves.empty()) {
         std::cout << "No saves found.\n";
         return std::nullopt;
     }
 
     std::cout << "\nAvailable saves (last saved in local time)\n";
+    bool hasDefault = false;
     for (const SaveInfo& save : saves) {
         std::cout << "Save " << save.number << " | ";
         printSaveTime(save.modified);
@@ -216,12 +266,22 @@ std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves) {
         } else {
             std::cout << " | Unreadable or invalid";
         }
+        if (defaultNumber && save.number == *defaultNumber) {
+            std::cout << " | Loaded save";
+            hasDefault = true;
+        }
         std::cout << '\n';
     }
 
+    if (hasDefault) {
+        std::cout << "Press Enter to select save " << *defaultNumber << ".\n";
+    }
     std::cout << "Enter a save number to preview or M for the main menu: ";
     std::string line;
     while (std::getline(std::cin, line) && line != "M" && line != "m") {
+        if (line.empty() && hasDefault) {
+            return defaultNumber;
+        }
         int number;
         if (parseNumber(line, number) &&
             std::any_of(saves.begin(), saves.end(),
@@ -237,26 +297,19 @@ std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves) {
 // Print the preview on stdout and read Y/N from stdin. Return true for Y/y,
 // or false for N/n, an empty line, or a failed read.
 bool confirmLoadSave(int number, const LocalGame& game) {
-    std::cout << "\nSave " << number << " preview\n";
-    printBoard(game.state);
-    std::cout << "To move: " << (game.state.currentSide == RED ? "Red" : "Blue")
-              << "\nDie: ";
-    if (game.die == 0) {
-        std::cout << "Not rolled\n";
-    } else {
-        std::cout << game.die << '\n';
-    }
-
+    printSavePreview(number, game);
     std::cout << "Load this save? (y/N): ";
-    std::string line;
-    while (std::getline(std::cin, line)) {
-        if (line == "Y" || line == "y") {
-            return true;
-        }
-        if (line.empty() || line == "N" || line == "n") {
-            return false;
-        }
-        std::cout << "Enter Y to load or N to cancel: ";
+    return readConfirmation();
+}
+
+// Show the overwrite target on stdout, then read Y/N from stdin.
+// Return true for Y/y, or false on cancellation or input failure.
+bool confirmOverwriteSave(int number, const std::optional<LocalGame>& game) {
+    if (game) {
+        printSavePreview(number, *game);
+    } else {
+        std::cout << "\nCould not preview save " << number << ".\n";
     }
-    return false;
+    std::cout << "Overwrite save " << number << "? (y/N): ";
+    return readConfirmation();
 }

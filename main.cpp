@@ -126,6 +126,30 @@ std::optional<LocalGame> startNewGame(std::mt19937& randomEngine) {
     return localGame;
 }
 
+// Save the current game using the player's choice from stdin.
+// Offer its source save as the default overwrite target and report the result on stdout.
+void saveCurrentGame(const LocalGame& game, std::optional<int> loadedSaveNumber) {
+    const SaveAction action = readSaveAction();
+    if (action == SaveAction::Create) {
+        if (const auto path = saveGame(game)) {
+            std::cout << "Game saved to " << path->generic_string() << ".\n";
+        } else {
+            std::cout << "Could not create a new save.\n";
+        }
+    } else if (action == SaveAction::Overwrite) {
+        const auto number = readSaveNumber(listSaves(), loadedSaveNumber);
+        if (!number || !confirmOverwriteSave(*number, loadGame(*number))) {
+            return;
+        }
+
+        if (overwriteSave(game, *number)) {
+            std::cout << "Save " << *number << " overwritten.\n";
+        } else {
+            std::cout << "Could not overwrite save " << *number << ".\n";
+        }
+    }
+}
+
 // Run the game's command-line interface.
 // Read commands from stdin and display the menu and game on stdout. Return 0
 // after Exit or a failed stdin read. For invalid arguments, print usage to
@@ -145,6 +169,7 @@ int main(int argc, char* argv[]) {
     // Share the engine across openings, dice rolls, and computer moves.
     std::mt19937 randomEngine(seedValue);
     std::optional<LocalGame> currentGame;
+    std::optional<int> loadedSaveNumber;
     while (std::cin) {
         std::cout << "\nMain menu\n1. New game\n2. Continue\n3. Exit\n"
                   << "4. Save game\n5. Load game\nChoose 1-5: ";
@@ -155,6 +180,7 @@ int main(int argc, char* argv[]) {
 
         if (choice == "1") {
             currentGame = startNewGame(randomEngine);
+            loadedSaveNumber.reset();
             if (!currentGame) {
                 break;
             }
@@ -166,10 +192,8 @@ int main(int argc, char* argv[]) {
         } else if (choice == "4") {
             if (!currentGame) {
                 std::cout << "No game to save.\n";
-            } else if (const auto savePath = saveGame(*currentGame)) {
-                std::cout << "Game saved to " << savePath->generic_string() << ".\n";
             } else {
-                std::cout << "Could not save the game in the save directory.\n";
+                saveCurrentGame(*currentGame, loadedSaveNumber);
             }
             continue;
         } else if (choice == "5") {
@@ -188,6 +212,7 @@ int main(int argc, char* argv[]) {
             }
 
             currentGame = std::move(loadedGame);
+            loadedSaveNumber = number;
             std::cout << "\nLoaded save " << *number << ".\n";
         } else {
             std::cout << "Invalid menu choice. Enter a number from 1 to 5.\n";
@@ -202,6 +227,7 @@ int main(int argc, char* argv[]) {
         // Keep paused games available and clear finished games.
         if (playGame(*currentGame, randomEngine)) {
             currentGame.reset();
+            loadedSaveNumber.reset();
         }
     }
     return 0;

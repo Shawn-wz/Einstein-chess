@@ -27,10 +27,22 @@ bool readRollCommand();
 // Read a move number from stdin. Return 0 for M/m or input failure.
 int readMoveNumber(int moveCount);
 
+enum class SaveAction { Create, Overwrite, Cancel };
+
+// Show the save menu on stdout and read an action from stdin.
+// Return Cancel for M/m or a failed read.
+SaveAction readSaveAction();
+
 // Display the save list on stdout and read a listed number from stdin.
+// If defaultNumber is listed, mark it and allow Enter to select it.
 // Return an empty result if there are no saves, the player cancels, or reading fails.
-std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves);
+std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves,
+                                  std::optional<int> defaultNumber = std::nullopt);
 
 // Preview the saved board and turn on stdout, then ask for confirmation on stdin.
 // Return true if the player confirms, or false on cancellation or input failure.
 bool confirmLoadSave(int number, const LocalGame& game);
+
+// Preview the overwrite target on stdout, or report that it cannot be previewed.
+// Read confirmation from stdin and return true only if the player confirms.
+bool confirmOverwriteSave(int number, const std::optional<LocalGame>& game);

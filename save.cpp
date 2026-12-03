@@ -12,6 +12,8 @@ namespace {
 constexpr char SAVE_DIRECTORY[] = "save";
 constexpr char SAVE_EXTENSION[] = ".txt";
 
+enum class SaveResult { Written, Unavailable, Failed };
+
 // Build the path for a numbered file in the save directory.
 std::filesystem::path savePathForNumber(int number) {
     return std::filesystem::path(SAVE_DIRECTORY) /
@@ -19,7 +21,8 @@ std::filesystem::path savePathForNumber(int number) {
 }
 
 // Publish a complete text save.
-// Write to temporaryFile first, and return false if writing or renaming fails.
+// Write and close temporaryFile before renaming it to savePath.
+// Return false if writing or renaming fails.
 bool writeSaveFile(const LocalGame& localGame,
                    const std::filesystem::path& temporaryFile,
                    const std::filesystem::path& savePath) {
@@ -41,6 +44,33 @@ bool writeSaveFile(const LocalGame& localGame,
     const bool saved = output && !error;
     std::filesystem::remove(temporaryFile, error);
     return saved;
+}
+
+// Reserve a numbered slot and publish a complete save there.
+// Check the target while the slot is reserved. Return Unavailable if another
+// writer holds the slot or the target does not match the requested operation.
+SaveResult writeSaveToSlot(const LocalGame& localGame,
+                           const std::filesystem::path& savePath, bool overwrite) {
+    auto temporaryDirectory = savePath;
+    temporaryDirectory += ".tmp";
+    std::error_code error;
+    if (!std::filesystem::create_directory(temporaryDirectory, error)) {
+        return error ? SaveResult::Failed : SaveResult::Unavailable;
+    }
+
+    // New saves need a free slot. Overwrites need an existing regular file.
+    const bool canWrite = overwrite ? std::filesystem::is_regular_file(savePath, error)
+                                   : !std::filesystem::exists(savePath, error);
+    SaveResult result = SaveResult::Failed;
+    if (!error) {
+        if (!canWrite) {
+            result = SaveResult::Unavailable;
+        } else if (writeSaveFile(localGame, temporaryDirectory / savePath.filename(), savePath)) {
+            result = SaveResult::Written;
+        }
+    }
+    std::filesystem::remove(temporaryDirectory, error);
+    return result;
 }
 
 // Read a saved game and rebuild its piece positions.
@@ -100,7 +130,6 @@ std::optional<std::filesystem::path> saveGame(const LocalGame& localGame) {
 
     for (int number = 1; ; ++number) {
         const auto savePath = savePathForNumber(number);
-        const auto filename = savePath.filename();
         if (std::filesystem::exists(savePath, error)) {
             continue;
         }
@@ -108,28 +137,21 @@ std::optional<std::filesystem::path> saveGame(const LocalGame& localGame) {
             return std::nullopt;
         }
 
-        // Reserve this number while writing so two instances do not share it.
-        const auto temporaryDirectory = saveDirectory / (filename.string() + ".tmp");
-        if (!std::filesystem::create_directory(temporaryDirectory, error)) {
-            if (error) {
-                return std::nullopt;
-            }
-            continue;
-        }
-
-        // Another instance may have finished this slot before we reserved it.
-        const bool occupied = std::filesystem::exists(savePath, error);
-        const bool saved = !error && !occupied &&
-            writeSaveFile(localGame, temporaryDirectory / filename, savePath);
-        std::filesystem::remove(temporaryDirectory, error);
-
-        if (saved) {
+        const SaveResult result = writeSaveToSlot(localGame, savePath, false);
+        if (result == SaveResult::Written) {
             return savePath;
         }
-        if (!occupied) {
+        if (result == SaveResult::Failed) {
             return std::nullopt;
         }
     }
+}
+
+// Overwrite an existing numbered save in the save directory.
+// Return false for an invalid number or when the existing file cannot be replaced.
+bool overwriteSave(const LocalGame& localGame, int number) {
+    return number > 0 &&
+        writeSaveToSlot(localGame, savePathForNumber(number), true) == SaveResult::Written;
 }
 
 // Read the numbered save files and their list details.
