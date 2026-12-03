@@ -15,7 +15,7 @@ $root = $PSScriptRoot
 $sources = @('main.cpp', 'console.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 $buildDir = Join-Path $root 'build'
 if ($Gui) {
-    $sources = @('gui_main.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp')
+    $sources = @('gui_main.cpp', 'gui_board.cpp', 'gui_saves.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
     $buildDir = Join-Path $buildDir 'gui'
 }
 $sources = $sources | ForEach-Object { Join-Path $root $_ }

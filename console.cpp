@@ -2,10 +2,8 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdlib>
-#include <ctime>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -55,23 +53,6 @@ TurnInput readTurnInput(const std::string& prompt, int moveCount = 0) {
 // Write one-based (x, y) to stdout without adding a newline.
 void printPosition(Position position) {
     std::cout << '(' << position.col + 1 << ", " << position.row + 1 << ')';
-}
-
-// Display a save's modification time on stdout in local time, or print "Unknown".
-void printSaveTime(const std::optional<std::filesystem::file_time_type>& modified) {
-    if (modified) {
-        using std::chrono::system_clock;
-        using FileClock = std::filesystem::file_time_type::clock;
-        // In C++17, translate the file clock using the two clocks' current readings.
-        const auto systemTime = system_clock::now() + (*modified - FileClock::now());
-        const auto seconds = std::chrono::round<std::chrono::seconds>(systemTime);
-        const std::time_t timestamp = system_clock::to_time_t(seconds);
-        if (const std::tm* local = std::localtime(&timestamp)) {
-            std::cout << std::put_time(local, "%Y-%m-%d %H:%M:%S");
-            return;
-        }
-    }
-    std::cout << "Unknown";
 }
 
 // Preview a saved board with its winner or the pending turn on stdout.
@@ -351,8 +332,7 @@ std::optional<int> readSaveNumber(const std::vector<SaveInfo>& saves,
     std::cout << "\nAvailable saves (last saved in local time)\n";
     bool hasDefault = false;
     for (const SaveInfo& save : saves) {
-        std::cout << "Save " << save.number << " | ";
-        printSaveTime(save.modified);
+        std::cout << "Save " << save.number << " | " << formatSaveTime(save);
         if (save.playerSide) {
             std::cout << " | You play " << (*save.playerSide == RED ? "Red" : "Blue");
             if (save.winner) {

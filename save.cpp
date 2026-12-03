@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
+#include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -184,6 +187,25 @@ bool readSaveData(std::istream& input, LocalGame& game) {
 }
 
 } // namespace
+
+// Format a save's modification time as a local date and time.
+// Return "Unknown" when the timestamp is missing or cannot be converted.
+std::string formatSaveTime(const SaveInfo& save) {
+    if (save.modified) {
+        using std::chrono::system_clock;
+        using FileClock = std::filesystem::file_time_type::clock;
+        // C++17 has no direct conversion from file time to system time.
+        const auto systemTime = system_clock::now() + (*save.modified - FileClock::now());
+        const auto seconds = std::chrono::round<std::chrono::seconds>(systemTime);
+        const std::time_t timestamp = system_clock::to_time_t(seconds);
+        if (const std::tm* local = std::localtime(&timestamp)) {
+            std::ostringstream label;
+            label << std::put_time(local, "%Y-%m-%d %H:%M:%S");
+            return label.str();
+        }
+    }
+    return "Unknown";
+}
 
 // Save the current game in the first available numbered slot.
 // Return its path under save/, or std::nullopt if the save cannot be written.

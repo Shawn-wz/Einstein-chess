@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "local_game.h"
@@ -13,6 +14,10 @@ struct SaveInfo {
     std::optional<int> playerSide;
     std::optional<int> winner;
 };
+
+// Format a save's modification time as a local date and time.
+// Return "Unknown" when the timestamp is missing or cannot be converted.
+std::string formatSaveTime(const SaveInfo& save);
 
 // Save the current game in the first available numbered slot.
 // Return its path under save/, or std::nullopt if writing fails.

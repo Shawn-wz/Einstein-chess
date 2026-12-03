@@ -1,12 +1,8 @@
-#include <raylib.h>
-
-// Use the game engine's side IDs in place of raylib's color macros.
-#undef RED
-#undef BLUE
+#include "gui_board.h"
+#include "gui_saves.h"
 #include "local_game.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <optional>
 #include <random>
 #include <utility>
@@ -18,126 +14,35 @@ constexpr int WINDOW_WIDTH = 740;
 constexpr int WINDOW_HEIGHT = 560;
 constexpr int BOARD_LEFT = 72;
 constexpr int BOARD_TOP = 100;
-constexpr int CELL_SIZE = 80;
-constexpr int BOARD_PIXELS = BOARD_SIZE * CELL_SIZE;
+constexpr BoardLayout GAME_BOARD{BOARD_LEFT, BOARD_TOP, 80};
 constexpr int PANEL_LEFT = 512;
 constexpr double COMPUTER_DELAY = 0.35;
 
 constexpr Rectangle FIRST_BUTTON{260, 184, 220, 44};
 constexpr Rectangle SECOND_BUTTON{260, 244, 220, 44};
 constexpr Rectangle THIRD_BUTTON{260, 304, 220, 44};
+constexpr Rectangle EXIT_BUTTON{260, 364, 220, 44};
 constexpr Rectangle ACTION_BUTTON{PANEL_LEFT, 270, 192, 44};
+constexpr Rectangle SAVES_BUTTON{PANEL_LEFT, 392, 192, 44};
 constexpr Rectangle BACK_BUTTON{PANEL_LEFT, 456, 192, 44};
-
-constexpr Color BACKGROUND{244, 240, 231, 255};
-constexpr Color INK{33, 41, 50, 255};
-constexpr Color MUTED{89, 94, 100, 255};
-constexpr Color LIGHT_CELL{231, 221, 203, 255};
-constexpr Color DARK_CELL{215, 200, 176, 255};
-constexpr Color RED_PIECE{163, 53, 58, 255};
-constexpr Color BLUE_PIECE{40, 83, 139, 255};
-constexpr Color ELIGIBLE{93, 116, 87, 255};
-constexpr Color SELECTED{34, 82, 70, 255};
-constexpr Color TARGET{164, 201, 177, 255};
-constexpr Color DISABLED_BUTTON{225, 221, 212, 255};
-
-using Board = decltype(GameState::board);
 
 constexpr OpeningOrder DEFAULT_OPENING{1, 2, 3, 4, 5, 6};
 
-enum class Page { Menu, ChooseSide, Opening, Game };
+enum class Page { Menu, ChooseSide, Opening, Game, Saves, SavedResult };
 
 // Hold the open page, the current game, and the pending board selection.
 struct GuiState {
     Page page = Page::Menu;
     std::optional<LocalGame> game;
+    std::optional<int> sourceSave;
+    SaveScreen saves;
+    Page returnFromSaves = Page::Menu;
     int openingSide = RED;
     OpeningOrder opening = DEFAULT_OPENING;
     std::optional<Position> selected;
     double computerTurnAt = 0.0;
     bool quit = false;
 };
-
-// Compare two squares. Return true when both coordinates match.
-bool sameSquare(Position first, Position second) {
-    return first.row == second.row && first.col == second.col;
-}
-
-// Translate a mouse position into a zero-based board square.
-// Return no square for pixels outside the board, including its right and bottom edges.
-std::optional<Position> squareAt(Vector2 mouse) {
-    float x = mouse.x - BOARD_LEFT;
-    float y = mouse.y - BOARD_TOP;
-    if (x < 0 || y < 0 || x >= BOARD_PIXELS || y >= BOARD_PIXELS) {
-        return std::nullopt;
-    }
-    return Position{static_cast<int>(y) / CELL_SIZE,
-                    static_cast<int>(x) / CELL_SIZE};
-}
-
-// Draw a label centered on the given pixel coordinates.
-void drawCenteredText(const char* label, int x, int y, int size, Color color) {
-    DrawText(label, x - MeasureText(label, size) / 2, y - size / 2, size, color);
-}
-
-// Draw a button and dim it when its action is unavailable.
-void drawButton(Rectangle bounds, const char* label, bool enabled = true,
-                Color color = INK) {
-    DrawRectangleRec(bounds, enabled ? color : DISABLED_BUTTON);
-    drawCenteredText(label, static_cast<int>(bounds.x + bounds.width / 2),
-                     static_cast<int>(bounds.y + bounds.height / 2), 20,
-                     enabled ? RAYWHITE : MUTED);
-}
-
-// Draw the board, pieces, and highlights from the current legal moves.
-// Outline eligible pieces and fill the selected piece's legal target cells.
-// Opening setup uses an empty move list and can still show a selection.
-void drawBoard(const Board& board, const std::optional<Position>& selected,
-               const std::vector<Move>& moves = {}) {
-    drawCenteredText("y\\x", BOARD_LEFT - 24, BOARD_TOP - 18, 17, MUTED);
-    for (int i = 0; i < BOARD_SIZE; ++i) {
-        int center = i * CELL_SIZE + CELL_SIZE / 2;
-        drawCenteredText(TextFormat("%d", i + 1), BOARD_LEFT + center,
-                         BOARD_TOP - 18, 18, MUTED);
-        drawCenteredText(TextFormat("%d", i + 1), BOARD_LEFT - 24,
-                         BOARD_TOP + center, 18, MUTED);
-    }
-
-    for (int row = 0; row < BOARD_SIZE; ++row) {
-        for (int col = 0; col < BOARD_SIZE; ++col) {
-            const Position square{row, col};
-            int x = BOARD_LEFT + col * CELL_SIZE;
-            int y = BOARD_TOP + row * CELL_SIZE;
-            const bool target = std::any_of(moves.begin(), moves.end(), [&](const Move& move) {
-                return selected && sameSquare(move.from, *selected) && sameSquare(move.to, square);
-            });
-            const bool eligible = std::any_of(moves.begin(), moves.end(), [&](const Move& move) {
-                return sameSquare(move.from, square);
-            });
-            Color tile = (row + col) % 2 == 0 ? LIGHT_CELL : DARK_CELL;
-            DrawRectangle(x, y, CELL_SIZE, CELL_SIZE, target ? TARGET : tile);
-
-            int piece = board[row][col];
-            if (piece != 0) {
-                int centerX = x + CELL_SIZE / 2;
-                int centerY = y + CELL_SIZE / 2;
-                Color color = piece > 0 ? RED_PIECE : BLUE_PIECE;
-                DrawCircle(centerX, centerY, 27, color);
-                drawCenteredText(TextFormat("%d", std::abs(piece)), centerX,
-                                 centerY, 26, RAYWHITE);
-            }
-            const bool chosen = selected && sameSquare(*selected, square);
-            if (chosen || eligible) {
-                Rectangle outline{static_cast<float>(x + 3),
-                                  static_cast<float>(y + 3), CELL_SIZE - 6,
-                                  CELL_SIZE - 6};
-                DrawRectangleLinesEx(outline, 3, chosen ? SELECTED : ELIGIBLE);
-            }
-        }
-    }
-    DrawRectangleLines(BOARD_LEFT - 1, BOARD_TOP - 1, BOARD_PIXELS + 2,
-                       BOARD_PIXELS + 2, INK);
-}
 
 // Build the arrangement preview with just the player's pieces.
 // Return the display board for the current opening order.
@@ -221,8 +126,16 @@ void showGame(GuiState& gui) {
     gui.computerTurnAt = GetTime() + COMPUTER_DELAY;
 }
 
+// Enter the save browser and remember the page to return to.
+// Read the list from save/ and preview the current game's source slot if available.
+void showSaves(GuiState& gui) {
+    gui.returnFromSaves = gui.page;
+    openSaveScreen(gui.saves, gui.sourceSave);
+    gui.page = Page::Saves;
+}
+
 // Handle a click on the current page.
-// Change pages, edit the opening, or advance the current game as appropriate.
+// Update the opening, active game, or save browser as appropriate for the page.
 void handleClick(GuiState& gui, Vector2 mouse) {
     switch (gui.page) {
     case Page::Menu:
@@ -231,6 +144,8 @@ void handleClick(GuiState& gui, Vector2 mouse) {
         } else if (gui.game && CheckCollisionPointRec(mouse, SECOND_BUTTON)) {
             showGame(gui);
         } else if (CheckCollisionPointRec(mouse, THIRD_BUTTON)) {
+            showSaves(gui);
+        } else if (CheckCollisionPointRec(mouse, EXIT_BUTTON)) {
             gui.quit = true;
         }
         break;
@@ -251,36 +166,60 @@ void handleClick(GuiState& gui, Vector2 mouse) {
         } else if (CheckCollisionPointRec(mouse, ACTION_BUTTON)) {
             const auto engine = gui.game ? gui.game->randomEngine : std::mt19937{std::random_device{}()};
             gui.game = createLocalGame(gui.openingSide, gui.opening, engine);
+            gui.sourceSave.reset();
             showGame(gui);
-        } else if (auto square = squareAt(mouse)) {
+        } else if (auto square = squareAt(GAME_BOARD, mouse)) {
             arrangePiece(gui, *square);
         }
         break;
     case Page::Game:
         if (CheckCollisionPointRec(mouse, BACK_BUTTON)) {
             gui.page = Page::Menu;
+        } else if (CheckCollisionPointRec(mouse, SAVES_BUTTON)) {
+            showSaves(gui);
         } else if (gui.game->state.currentSide == gui.game->state.playerSide &&
                    !hasWon(gui.game->state)) {
             if (CheckCollisionPointRec(mouse, ACTION_BUTTON) && gui.game->die == 0) {
                 rollLocalDie(*gui.game);
-            } else if (auto square = squareAt(mouse)) {
+            } else if (auto square = squareAt(GAME_BOARD, mouse)) {
                 chooseMove(gui, *square);
             }
+        }
+        break;
+    case Page::Saves:
+        switch (clickSaveScreen(gui.saves, mouse, gui.game, gui.sourceSave)) {
+        case SaveScreenResult::Back:
+            gui.page = gui.returnFromSaves;
+            break;
+        case SaveScreenResult::Loaded:
+            showGame(gui);
+            break;
+        case SaveScreenResult::ViewResult:
+            gui.page = Page::SavedResult;
+            break;
+        case SaveScreenResult::Stay:
+            break;
+        }
+        break;
+    case Page::SavedResult:
+        if (CheckCollisionPointRec(mouse, BACK_BUTTON)) {
+            gui.page = Page::Saves;
         }
         break;
     }
 }
 
-// Draw the active board, turn status, dice, and available game actions.
+// Draw the game board, turn status, dice, and available actions to the window.
 // The local game retains the winning side in currentSide at game over.
-void drawGame(const GuiState& gui) {
-    const LocalGame& game = *gui.game;
+// A saved result has only a Back button and leaves the current game in memory.
+void drawGame(const LocalGame& game, const std::optional<Position>& selected,
+              bool viewingSavedResult = false) {
     const bool finished = hasWon(game.state);
     const bool playerTurn = game.state.currentSide == game.state.playerSide;
     const bool red = game.state.currentSide == RED;
     const char* side = red ? "Red" : "Blue";
 
-    drawBoard(game.state.board, gui.selected, playerMoves(game));
+    drawBoard(GAME_BOARD, game.state.board, selected, playerMoves(game));
     if (finished) {
         DrawText(TextFormat("%s wins", side), PANEL_LEFT, BOARD_TOP, 24, red ? RED_PIECE : BLUE_PIECE);
         DrawText(playerTurn ? "You win" : "Computer wins", PANEL_LEFT, BOARD_TOP + 38, 19, INK);
@@ -291,7 +230,7 @@ void drawGame(const GuiState& gui) {
         } else if (game.die == 0) {
             DrawText("Your turn", PANEL_LEFT, BOARD_TOP + 38, 19, INK);
         } else {
-            DrawText(gui.selected ? "Choose a target" : "Choose a piece", PANEL_LEFT, BOARD_TOP + 38, 19, INK);
+            DrawText(selected ? "Choose a target" : "Choose a piece", PANEL_LEFT, BOARD_TOP + 38, 19, INK);
         }
 
         if (game.die != 0) {
@@ -303,7 +242,10 @@ void drawGame(const GuiState& gui) {
         }
         drawButton(ACTION_BUTTON, "Roll dice", playerTurn && game.die == 0);
     }
-    drawButton(BACK_BUTTON, "Main menu");
+    if (!viewingSavedResult) {
+        drawButton(SAVES_BUTTON, "Save game");
+    }
+    drawButton(BACK_BUTTON, viewingSavedResult ? "Back" : "Main menu");
 }
 
 // Draw the active page to the raylib window.
@@ -314,7 +256,8 @@ void drawPage(const GuiState& gui) {
         drawButton(FIRST_BUTTON, "New game");
         drawButton(SECOND_BUTTON, gui.game && hasWon(gui.game->state) ? "View result" : "Continue",
                    gui.game.has_value());
-        drawButton(THIRD_BUTTON, "Exit");
+        drawButton(THIRD_BUTTON, "Save files");
+        drawButton(EXIT_BUTTON, "Exit");
         break;
     case Page::ChooseSide:
         drawCenteredText("Choose your side", WINDOW_WIDTH / 2, 110, 34, INK);
@@ -324,7 +267,7 @@ void drawPage(const GuiState& gui) {
         break;
     case Page::Opening:
         DrawText("Arrange your pieces", BOARD_LEFT, 32, 32, INK);
-        drawBoard(openingBoard(gui), gui.selected);
+        drawBoard(GAME_BOARD, openingBoard(gui), gui.selected);
         DrawText(gui.openingSide == RED ? "You play red" : "You play blue", PANEL_LEFT, BOARD_TOP, 23,
                  gui.openingSide == RED ? RED_PIECE : BLUE_PIECE);
         DrawText("Click two pieces\nto swap them", PANEL_LEFT, BOARD_TOP + 42, 19, MUTED);
@@ -333,7 +276,14 @@ void drawPage(const GuiState& gui) {
         break;
     case Page::Game:
         DrawText("Einstein Chess", BOARD_LEFT, 32, 32, INK);
-        drawGame(gui);
+        drawGame(*gui.game, gui.selected);
+        break;
+    case Page::Saves:
+        drawSaveScreen(gui.saves, gui.game.has_value(), gui.sourceSave);
+        break;
+    case Page::SavedResult:
+        DrawText(TextFormat("Save %d", *gui.saves.number), BOARD_LEFT, 32, 32, INK);
+        drawGame(*gui.saves.preview, std::nullopt, true);
         break;
     }
 }
