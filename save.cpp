@@ -1,5 +1,7 @@
 #include "save.h"
 
+#include <algorithm>
+#include <charconv>
 #include <fstream>
 #include <iomanip>
 #include <string>
@@ -39,6 +41,49 @@ bool writeSaveFile(const LocalGame& localGame,
     const bool saved = output && !error;
     std::filesystem::remove(temporaryFile, error);
     return saved;
+}
+
+// Read a saved game and rebuild its piece positions.
+// Read the turn data followed by the board. Return false for invalid data.
+bool readSaveData(std::istream& input, LocalGame& localGame) {
+    GameState& game = localGame.state;
+    if (!(input >> game.playerSide >> game.currentSide >> localGame.die)) {
+        return false;
+    }
+
+    for (int row = 0; row < BOARD_SIZE; ++row) {
+        for (int col = 0; col < BOARD_SIZE; ++col) {
+            int& piece = game.board[row][col];
+            if (!(input >> piece) || piece < -PIECES_PER_SIDE ||
+                piece > PIECES_PER_SIDE) {
+                return false;
+            }
+            if (piece != 0 &&
+                !game.piecePositions.emplace(piece, Position{row, col}).second) {
+                return false;
+            }
+        }
+    }
+
+    input >> std::ws;
+    return input.eof() && !input.bad();
+}
+
+// Check that a saved game represents a turn still in progress.
+// Return false for invalid sides, an invalid roll, or a winner on either side.
+bool canResume(LocalGame& localGame) {
+    GameState& game = localGame.state;
+    if ((game.playerSide != RED && game.playerSide != BLUE) ||
+        (game.currentSide != RED && game.currentSide != BLUE) ||
+        localGame.die < 0 || localGame.die > PIECES_PER_SIDE || hasWon(game)) {
+        return false;
+    }
+
+    // Reuse the win rule for the other side, then restore the turn.
+    game.currentSide = -game.currentSide;
+    const bool opponentWon = hasWon(game);
+    game.currentSide = -game.currentSide;
+    return !opponentWon;
 }
 
 } // namespace
@@ -85,4 +130,48 @@ std::optional<std::filesystem::path> saveGame(const LocalGame& localGame) {
             return std::nullopt;
         }
     }
+}
+
+// List numbers with an existing save file.
+// Return the numbers in ascending order.
+std::vector<int> getSaveNumbers() {
+    std::vector<int> numbers;
+    std::error_code error;
+    const std::filesystem::directory_iterator end;
+    for (std::filesystem::directory_iterator entry(SAVE_DIRECTORY, error);
+         !error && entry != end; entry.increment(error)) {
+        std::error_code fileError;
+        const auto& path = entry->path();
+        if (path.extension() != SAVE_EXTENSION || !entry->is_regular_file(fileError)) {
+            continue;
+        }
+        const std::string name = path.stem().u8string();
+        if (name.size() < 5 || name.compare(0, 4, "save") != 0) {
+            continue;
+        }
+        const char* first = name.data() + 4;
+        const char* last = name.data() + name.size();
+        int number;
+        const auto result = std::from_chars(first, last, number);
+        if (result.ec == std::errc{} && result.ptr == last && number > 0 &&
+            *first != '0') {
+            numbers.push_back(number);
+        }
+    }
+    std::sort(numbers.begin(), numbers.end());
+    return numbers;
+}
+
+// Restore one game from its save file.
+// Read and validate a temporary game before returning it to the caller.
+std::optional<LocalGame> loadGame(int number) {
+    if (number <= 0) {
+        return std::nullopt;
+    }
+    std::ifstream input(savePathForNumber(number), std::ios::binary);
+    LocalGame localGame{};
+    if (!input || !readSaveData(input, localGame) || !canResume(localGame)) {
+        return std::nullopt;
+    }
+    return localGame;
 }

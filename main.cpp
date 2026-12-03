@@ -11,6 +11,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "ai.h"
@@ -286,6 +287,36 @@ std::optional<LocalGame> startNewGame(std::mt19937& randomEngine) {
     return localGame;
 }
 
+// Ask which saved game to open.
+// Print available numbers and read one from stdin. Return std::nullopt if no
+// saves exist, the choice is invalid, the player cancels, or reading fails.
+std::optional<int> readSaveNumber() {
+    const std::vector<int> numbers = getSaveNumbers();
+    if (numbers.empty()) {
+        std::cout << "No saves found.\n";
+        return std::nullopt;
+    }
+
+    std::cout << "\nAvailable saves:";
+    for (int number : numbers) {
+        std::cout << ' ' << number;
+    }
+    std::cout << "\nEnter a save number or M for the main menu: ";
+
+    std::string line;
+    if (!std::getline(std::cin, line) || line == "M" || line == "m") {
+        return std::nullopt;
+    }
+    std::istringstream input(line);
+    int number;
+    char extra;
+    if (!(input >> number) || (input >> extra) || number <= 0) {
+        std::cout << "Invalid save number.\n";
+        return std::nullopt;
+    }
+    return number;
+}
+
 // Run the game's command-line interface.
 // Read commands from stdin and display the menu and game on stdout. Return 0
 // after Exit or a failed stdin read. For invalid arguments, print usage to
@@ -307,7 +338,7 @@ int main(int argc, char* argv[]) {
     std::optional<LocalGame> currentGame;
     while (std::cin) {
         std::cout << "\nMain menu\n1. New game\n2. Continue\n3. Exit\n"
-                  << "4. Save game\nChoose 1-4: ";
+                  << "4. Save game\n5. Load game\nChoose 1-5: ";
         std::string choice;
         if (!std::getline(std::cin, choice) || choice == "3") {
             break;
@@ -334,8 +365,24 @@ int main(int argc, char* argv[]) {
                 std::cout << "Could not save the game in the save directory.\n";
             }
             continue;
+        } else if (choice == "5") {
+            const auto number = readSaveNumber();
+            if (!number) {
+                continue;
+            }
+            auto loadedGame = loadGame(*number);
+            if (!loadedGame) {
+                std::cout << "Could not load save " << *number
+                          << ". The file is missing, unreadable, or invalid.\n";
+                continue;
+            }
+
+            currentGame = std::move(loadedGame);
+            std::cout << "\nLoaded save " << *number << ".\n";
+            std::cout << "\nCurrent board\n";
+            printBoard(currentGame->state);
         } else {
-            std::cout << "Invalid menu choice. Enter a number from 1 to 4.\n";
+            std::cout << "Invalid menu choice. Enter a number from 1 to 5.\n";
             continue;
         }
 
