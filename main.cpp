@@ -171,10 +171,10 @@ int main(int argc, char* argv[]) {
     std::optional<LocalGame> currentGame;
     std::optional<int> loadedSaveNumber;
     while (std::cin) {
-        std::cout << "\nMain menu\n1. New game\n2. Continue\n3. Exit\n"
-                  << "4. Save game\n5. Load game\n6. Delete save\nChoose 1-6: ";
+        std::cout << "\nMain menu\n1. New game\n2. Continue\n3. Save game\n"
+                  << "4. Load game\n5. Delete save\n6. Exit\nChoose 1-6: ";
         std::string choice;
-        if (!std::getline(std::cin, choice) || choice == "3") {
+        if (!std::getline(std::cin, choice) || choice == "6") {
             break;
         }
 
@@ -189,14 +189,14 @@ int main(int argc, char* argv[]) {
                 std::cout << "No game to continue.\n";
                 continue;
             }
-        } else if (choice == "4") {
+        } else if (choice == "3") {
             if (!currentGame) {
                 std::cout << "No game to save.\n";
             } else {
                 saveCurrentGame(*currentGame, loadedSaveNumber);
             }
             continue;
-        } else if (choice == "5") {
+        } else if (choice == "4") {
             const auto number = readSaveNumber(listSaves());
             if (!number) {
                 continue;
@@ -214,7 +214,7 @@ int main(int argc, char* argv[]) {
             currentGame = std::move(loadedGame);
             loadedSaveNumber = number;
             std::cout << "\nLoaded save " << *number << ".\n";
-        } else if (choice == "6") {
+        } else if (choice == "5") {
             const auto number = readSaveNumber(listSaves());
             if (!number || !confirmSaveChange("Delete", *number, loadGame(*number))) {
                 continue;
