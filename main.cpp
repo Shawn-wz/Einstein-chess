@@ -15,6 +15,12 @@
 #include "ai.h"
 #include "game.h"
 
+// Keep the current roll with the local game so a turn can resume after rolling.
+struct LocalGame {
+    GameState state;
+    int die = 0; // Zero means the current turn has not rolled yet.
+};
+
 // Print the board with one-based x labels across the top and y labels down the left.
 void printBoard(const GameState& game) {
     constexpr int cellWidth = 4;
@@ -147,6 +153,46 @@ bool playMove(GameState& game, const Move& move) {
     return won;
 }
 
+// Run the game until someone wins or player input ends.
+void playGame(LocalGame& localGame, std::mt19937& randomEngine) {
+    GameState& game = localGame.state;
+    std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
+    while (true) {
+        const bool needsRoll = localGame.die == 0;
+        if (needsRoll) {
+            localGame.die = rollDie(randomEngine);
+        }
+
+        const bool playerTurn = game.currentSide == game.playerSide;
+        std::cout << '\n'
+                  << (game.currentSide == RED ? "Red" : "Blue")
+                  << (playerTurn ? " (you)" : " (computer)")
+                  << (needsRoll ? " rolls " : " already rolled ")
+                  << localGame.die << '\n';
+        const std::vector<Move> moves = getLegalMoves(game, localGame.die);
+
+        Move move;
+        if (playerTurn) {
+            printMoveChoices(game, moves);
+            int moveNumber = readMoveNumber(moves.size());
+            if (moveNumber == 0) {
+                return;
+            }
+            move = moves[moveNumber - 1];
+        } else {
+            move = chooseRandomMove(moves, randomEngine);
+        }
+
+        // Finish the turn and switch sides only if the game continues.
+        const bool won = playMove(game, move);
+        localGame.die = 0;
+        if (won) {
+            return;
+        }
+        game.currentSide = -game.currentSide;
+    }
+}
+
 // Accept a complete decimal value that fits in an unsigned 32-bit seed.
 bool parseSeed(const std::string& text, std::uint32_t& seedValue) {
     const char* end = text.data() + text.size();
@@ -199,7 +245,8 @@ int main(int argc, char* argv[]) {
         playerSide == RED ? playerOpening : computerOpening;
     const OpeningOrder& blueOpening =
         playerSide == BLUE ? playerOpening : computerOpening;
-    GameState game = createGame(playerSide, redOpening, blueOpening);
+    LocalGame localGame{createGame(playerSide, redOpening, blueOpening)};
+    const GameState& game = localGame.state;
     std::cout << "\nOpening board\n";
     printBoard(game);
 
@@ -209,34 +256,6 @@ int main(int argc, char* argv[]) {
               << (game.currentSide == game.playerSide ? "you" : "computer")
               << ").\n";
 
-    // Roll once per turn, then select from the legal moves for that roll.
-    std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
-    while (true) {
-        int die = rollDie(randomEngine);
-        bool playerTurn = game.currentSide == game.playerSide;
-        std::cout << '\n'
-                  << (game.currentSide == RED ? "Red" : "Blue")
-                  << (playerTurn ? " (you)" : " (computer)") << " rolls " << die
-                  << '\n';
-        const std::vector<Move> moves = getLegalMoves(game, die);
-
-        Move move;
-        if (playerTurn) {
-            printMoveChoices(game, moves);
-            int moveNumber = readMoveNumber(moves.size());
-            if (moveNumber == 0) {
-                break;
-            }
-            move = moves[moveNumber - 1];
-        } else {
-            move = chooseRandomMove(moves, randomEngine);
-        }
-
-        // Check for a win before handing the turn to the other side.
-        if (playMove(game, move)) {
-            break;
-        }
-        game.currentSide = -game.currentSide;
-    }
+    playGame(localGame, randomEngine);
     return 0;
 }
