@@ -21,11 +21,21 @@ std::optional<int> readPlayerSide();
 // Read the opening arrangement from stdin. Return true if opening was filled successfully.
 bool readOpeningOrder(int side, OpeningOrder& opening);
 
-// Ask the player to roll or pause. Return true for Enter, or false for M/m or input failure.
-bool readRollCommand();
+enum class TurnAction { Confirm, Move, Undo, Menu };
 
-// Read a move number from stdin. Return 0 for M/m or input failure.
-int readMoveNumber(int moveCount);
+struct TurnInput {
+    TurnAction action;
+    int moveNumber = 0; // Set only for TurnAction::Move.
+};
+
+// Ask the player to roll, undo, or return to the menu.
+TurnAction readRollCommand();
+
+// Ask the player to choose a numbered move, undo, or return to the menu.
+TurnInput readMoveCommand(int moveCount);
+
+// Ask whether to undo a finished game. Return true only for U/u.
+bool readUndoAfterWin();
 
 enum class SaveAction { Create, Overwrite, Cancel };
 

@@ -20,6 +20,31 @@ bool parseNumber(const std::string& line, int& number) {
     return (input >> number) && !(input >> extra);
 }
 
+// Read a turn command from stdin, retrying invalid input with the same prompt.
+// Accept Enter when there are no numbered choices and return Menu on EOF.
+TurnInput readTurnInput(const std::string& prompt, int moveCount = 0) {
+    std::cout << prompt;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (line == "m" || line == "M") {
+            return {TurnAction::Menu};
+        }
+        if (line == "u" || line == "U") {
+            return {TurnAction::Undo};
+        }
+        if (moveCount == 0 && line.empty()) {
+            return {TurnAction::Confirm};
+        }
+        int number;
+        if (moveCount > 0 && parseNumber(line, number) && number >= 1 &&
+            number <= moveCount) {
+            return {TurnAction::Move, number};
+        }
+        std::cout << "Invalid command. " << prompt;
+    }
+    return {TurnAction::Menu};
+}
+
 // Display a square's coordinates.
 // Write one-based (x, y) to stdout without adding a newline.
 void printPosition(Position position) {
@@ -176,41 +201,23 @@ void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
     }
 }
 
-// Ask the player to roll or pause.
-// Prompt on stdout and read from stdin. Return true for an empty line, or
-// false for M/m or a failed read. Retry any other input.
-bool readRollCommand() {
-    std::cout << "\nPress Enter to roll or M for the main menu: ";
-    std::string line;
-    while (std::getline(std::cin, line)) {
-        if (line.empty()) {
-            return true;
-        }
-        if (line == "m" || line == "M") {
-            return false;
-        }
-        std::cout << "Press Enter to roll or M for the main menu: ";
-    }
-    return false;
+// Ask the player to roll, undo, or return to the menu.
+// Return Confirm for Enter, Undo for U/u, or Menu for M/m or EOF.
+TurnAction readRollCommand() {
+    return readTurnInput("\nPress Enter to roll, U to undo, or M for the main menu: ").action;
 }
 
-// Read the player's move selection.
-// Prompt on stdout and retry invalid lines from stdin. Return a number in
-// [1, moveCount], or 0 for M/m or a failed read.
-int readMoveNumber(int moveCount) {
-    std::string line;
-    std::cout << "Choose a move (1-" << moveCount << ") or M for the main menu: ";
-    while (std::getline(std::cin, line)) {
-        if (line == "m" || line == "M") {
-            return 0;
-        }
-        int number;
-        if (parseNumber(line, number) && number >= 1 && number <= moveCount) {
-            return number;
-        }
-        std::cout << "Invalid move number. Enter 1-" << moveCount << " or M: ";
-    }
-    return 0;
+// Read the player's move selection or a command to undo or return to the menu.
+// Set the one-based move number only when the player selects a legal choice.
+TurnInput readMoveCommand(int moveCount) {
+    return readTurnInput("Choose a move (1-" + std::to_string(moveCount) +
+                         "), U to undo, or M for the main menu: ", moveCount);
+}
+
+// Pause at the final board and return true only if the player requests undo.
+bool readUndoAfterWin() {
+    return readTurnInput("Press U to undo or Enter/M for the main menu: ").action ==
+           TurnAction::Undo;
 }
 
 // Ask the player to choose a side.
