@@ -22,7 +22,8 @@ struct LocalGame {
     int die = 0; // Zero means the current turn has not rolled yet.
 };
 
-// Print the board with one-based x labels across the top and y labels down the left.
+// Display the current board.
+// Write it to stdout with one-based x labels above and y labels on the left.
 void printBoard(const GameState& game) {
     constexpr int cellWidth = 4;
     std::cout << "y\\x";
@@ -46,19 +47,24 @@ void printBoard(const GameState& game) {
     }
 }
 
-// Convert an internal row and column to a one-based (x, y) coordinate.
+// Display a square's coordinates.
+// Write one-based (x, y) to stdout without adding a newline.
 void printPosition(Position position) {
     std::cout << '(' << position.col + 1 << ", " << position.row + 1 << ')';
 }
 
-// Print the starting and ending squares of a move.
+// Display a move's starting and ending squares.
+// Write start -> end to stdout in one-based (x, y) coordinates.
 void printMove(const Move& move) {
     printPosition(move.from);
     std::cout << " -> ";
     printPosition(move.to);
 }
 
-// Read a permutation of the piece numbers in the displayed square order.
+// Read and validate the player's opening arrangement.
+// Show the opening squares on stdout and read piece numbers from stdin.
+// Return true with opening filled in display order, or false on a failed read.
+// Use opening only on success.
 bool readOpeningOrder(int side, OpeningOrder& opening) {
     std::cout << "\nOpening squares (x, y):";
     for (Position square : getOpeningSquares(side)) {
@@ -97,7 +103,8 @@ bool readOpeningOrder(int side, OpeningOrder& opening) {
     return false;
 }
 
-// List the eligible pieces and number their legal moves for selection.
+// Show the player's move choices.
+// Write the eligible pieces and supplied moves to stdout, numbering moves from 1.
 void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
     // A piece can appear as the starting square of several legal moves.
     std::array<bool, PIECES_PER_SIDE + 1> eligible{};
@@ -123,7 +130,9 @@ void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
     }
 }
 
-// Wait for the player to roll or return to the menu.
+// Ask the player to roll or pause.
+// Prompt on stdout and read from stdin. Return true for an empty line, or
+// false for M/m or a failed read. Retry any other input.
 bool readRollCommand() {
     std::cout << "\nPress Enter to roll or M for the main menu: ";
     std::string line;
@@ -139,7 +148,9 @@ bool readRollCommand() {
     return false;
 }
 
-// Read a valid move number, or return zero for the menu or end of input.
+// Read the player's move selection.
+// Prompt on stdout and retry invalid lines from stdin. Return a number in
+// [1, moveCount], or 0 for M/m or a failed read.
 int readMoveNumber(int moveCount) {
     std::string line;
     std::cout << "Choose a move (1-" << moveCount << ") or M for the main menu: ";
@@ -150,6 +161,7 @@ int readMoveNumber(int moveCount) {
         std::istringstream input(line);
         int number;
         char extra;
+        // A second extraction skips whitespace and detects trailing text.
         if (input >> number && !(input >> extra) && number >= 1 &&
             number <= moveCount) {
             return number;
@@ -159,7 +171,9 @@ int readMoveNumber(int moveCount) {
     return 0;
 }
 
-// Play and display a move, then report whether it ended the game.
+// Execute a move and check for a win.
+// Update game for the legal move and print the move, board, and any winner
+// to stdout. Return whether the mover won. The caller handles switching sides.
 bool playMove(GameState& game, const Move& move) {
     applyMove(game, move);
     bool won = hasWon(game);
@@ -173,7 +187,10 @@ bool playMove(GameState& game, const Move& move) {
     return won;
 }
 
-// Play until a win, a menu request, or the end of input. Return true on a win.
+// Run the turns of a local game.
+// Read commands from stdin and display play on stdout. Update localGame in place,
+// reuse any pending roll, and draw new rolls and computer moves with randomEngine.
+// Return true on a win, or false for a menu request or failed read.
 bool playGame(LocalGame& localGame, std::mt19937& randomEngine) {
     GameState& game = localGame.state;
     std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
@@ -216,14 +233,19 @@ bool playGame(LocalGame& localGame, std::mt19937& randomEngine) {
     }
 }
 
-// Accept a complete decimal value that fits in an unsigned 32-bit seed.
+// Parse a command-line seed.
+// Return true if the whole string is a valid unsigned 32-bit decimal number.
+// Use the output seedValue only on success.
 bool parseSeed(const std::string& text, std::uint32_t& seedValue) {
     const char* end = text.data() + text.size();
     const auto result = std::from_chars(text.data(), end, seedValue);
     return result.ec == std::errc{} && result.ptr == end;
 }
 
-// Read the player's side and opening, then display the new board.
+// Set up a new local game.
+// Prompt on stdout and read the player's side and opening from stdin. Shuffle
+// the computer's opening with randomEngine and print the board to stdout.
+// Return the new game, or std::nullopt if a read fails during setup.
 std::optional<LocalGame> startNewGame(std::mt19937& randomEngine) {
     // Ask the player to choose a side.
     std::string choice;
@@ -250,7 +272,7 @@ std::optional<LocalGame> startNewGame(std::mt19937& randomEngine) {
     std::iota(computerOpening.begin(), computerOpening.end(), 1);
     std::shuffle(computerOpening.begin(), computerOpening.end(), randomEngine);
 
-    // Assign both openings by color so the game can start with red.
+    // Put the arrangements in red and blue order for createGame.
     const OpeningOrder& redOpening =
         playerSide == RED ? playerOpening : computerOpening;
     const OpeningOrder& blueOpening =
@@ -269,7 +291,10 @@ std::optional<LocalGame> startNewGame(std::mt19937& randomEngine) {
     return localGame;
 }
 
-// Run the main menu with one local game in memory.
+// Run the game's command-line interface.
+// Read commands from stdin and display the menu and game on stdout. Return 0
+// after Exit or a failed stdin read. For invalid arguments, print usage to
+// stderr and return 1.
 int main(int argc, char* argv[]) {
     // Use a supplied seed for repeatable runs or obtain one from random_device.
     std::uint32_t seedValue;

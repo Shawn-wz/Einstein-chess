@@ -4,7 +4,9 @@
 
 namespace {
 
-// Place one side's pieces on the board and record their positions.
+// Place one side's opening pieces.
+// Follow the opening square order and record signed piece IDs in both
+// game.board and game.piecePositions.
 void placeOpening(GameState& game, int side, const OpeningOrder& opening) {
     const OpeningSquares& squares = getOpeningSquares(side);
     for (std::size_t i = 0; i < squares.size(); ++i) {
@@ -15,10 +17,10 @@ void placeOpening(GameState& game, int side, const OpeningOrder& opening) {
     }
 }
 
-// Add the piece's forward moves that stay inside the board.
+// Generate moves for one eligible piece.
+// Append in-bounds moves to moves in horizontal, vertical, then diagonal order.
+// A step of +1 moves right or down. A step of -1 moves left or up.
 void addMovesForPiece(Position from, int step, std::vector<Move>& moves) {
-    // A positive step moves right or down, and a negative step moves left or
-    // up.
     const Position destinations[] = {{from.row, from.col + step},
                                      {from.row + step, from.col},
                                      {from.row + step, from.col + step}};
@@ -32,7 +34,8 @@ void addMovesForPiece(Position from, int step, std::vector<Move>& moves) {
 
 } // namespace
 
-// List a side's opening squares from top to bottom and left to right.
+// Look up a side's opening squares.
+// Return a reference to the fixed squares, ordered by row then column.
 const OpeningSquares& getOpeningSquares(int side) {
     static constexpr OpeningSquares red = {
         {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {2, 0}}};
@@ -41,7 +44,8 @@ const OpeningSquares& getOpeningSquares(int side) {
     return side == RED ? red : blue;
 }
 
-// Set up both sides' opening positions and give red the first turn.
+// Initialize a game from both opening arrangements.
+// Return the initialized GameState with red to move.
 GameState createGame(int playerSide, const OpeningOrder& redOpening,
                      const OpeningOrder& blueOpening) {
     GameState game{};
@@ -52,7 +56,8 @@ GameState createGame(int playerSide, const OpeningOrder& redOpening,
     return game;
 }
 
-// Find the eligible pieces for this roll and collect their legal moves.
+// Generate the current side's legal moves.
+// Return the moves for die, or an empty list if the roll is out of range.
 std::vector<Move> getLegalMoves(const GameState& game, int die) {
     std::vector<Move> moves;
     if (die < 1 || die > PIECES_PER_SIDE) {
@@ -69,8 +74,7 @@ std::vector<Move> getLegalMoves(const GameState& game, int die) {
         return moves;
     }
 
-    // When the rolled piece is gone, take the closest surviving number on each
-    // side.
+    // If that piece is gone, find the nearest surviving number below and above die.
     for (int piece = die - 1; piece >= 1; --piece) {
         auto candidate = positions.find(side * piece);
         if (candidate != positions.end()) {
@@ -88,7 +92,9 @@ std::vector<Move> getLegalMoves(const GameState& game, int die) {
     return moves;
 }
 
-// Update the board and position table after a legal move.
+// Execute a move from the legal list.
+// Update the board and position table. Capture any piece at the destination,
+// including a friendly piece.
 void applyMove(GameState& game, const Move& move) {
     int& from = game.board[move.from.row][move.from.col];
     int& to = game.board[move.to.row][move.to.col];
@@ -102,7 +108,8 @@ void applyMove(GameState& game, const Move& move) {
     from = 0;
 }
 
-// Check whether the moving side reached its goal or captured every opponent piece.
+// Check whether the side that just moved has won.
+// Return true if it occupies its goal corner or the other side has no pieces.
 bool hasWon(const GameState& game) {
     int side = game.currentSide;
     int target = side == RED ? BOARD_SIZE - 1 : 0;

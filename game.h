@@ -38,17 +38,27 @@ struct GameState {
     PiecePositions piecePositions;
 };
 
-// Return the opening squares in the order used for placement.
+// Look up a side's opening squares.
+// Return the fixed squares for RED or BLUE, ordered by row then column.
 const OpeningSquares& getOpeningSquares(int side);
 
-// Each opening lists the piece numbers in that side's square order.
+// Initialize a game from both opening arrangements.
+// Return the game for playerSide with red to move. Each opening must list 1
+// through 6 once, in that side's square order.
 GameState createGame(int playerSide, const OpeningOrder& redOpening,
                      const OpeningOrder& blueOpening);
-// Return all legal moves for the current side and die roll.
+
+// Generate the current side's legal moves.
+// Return the moves for die, or an empty list if the roll is invalid. Use the
+// matching piece if it survives, or the closest survivors below and above die.
 std::vector<Move> getLegalMoves(const GameState& game, int die);
 
-// Apply a move from the legal move list for the current state.
+// Execute a move from the legal list.
+// Update game.board and game.piecePositions, capturing any piece at the
+// destination. The caller manages the turn.
 void applyMove(GameState& game, const Move& move);
 
-// Check whether the side that just moved has won, before changing currentSide.
+// Check whether the side that just moved has won.
+// Return true if a piece of currentSide is in its goal corner or the
+// opposing side has no pieces left. Call before changing currentSide.
 bool hasWon(const GameState& game);
