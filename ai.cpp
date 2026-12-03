@@ -5,6 +5,53 @@
 #include <cstdlib>
 #include <limits>
 
+namespace {
+
+// A terminal result outweighs every possible static board score.
+constexpr double WIN_SCORE = 100.0;
+constexpr double SCORE_TOLERANCE = 1e-9;
+
+double scoreBeforeRoll(const GameState& game, std::uint32_t depth, int rootSide);
+
+// Score a position just after a move, with currentSide still set to the mover.
+// Return the terminal, static, or expected continuation score for rootSide.
+// Set game.currentSide to the next player when continuing the search.
+double scoreAfterMove(GameState& game, std::uint32_t depth, int rootSide,
+                      bool won) {
+    if (won) {
+        return game.currentSide == rootSide ? WIN_SCORE : -WIN_SCORE;
+    }
+    if (depth == 0) {
+        return evaluatePosition(game, rootSide);
+    }
+
+    // Advance the local search position before considering the next roll.
+    game.currentSide = -game.currentSide;
+    return scoreBeforeRoll(game, depth, rootSide);
+}
+
+// Score an in-progress turn before rolling, with at least one move left.
+// Return the average value of optimal play over the six possible rolls.
+double scoreBeforeRoll(const GameState& game, std::uint32_t depth, int rootSide) {
+    const bool maximize = game.currentSide == rootSide;
+    double total = 0.0;
+    for (int die = 1; die <= PIECES_PER_SIDE; ++die) {
+        // The moving side chooses its best move after seeing this roll.
+        double best = maximize ? -WIN_SCORE : WIN_SCORE;
+        for (const Move& move : getLegalMoves(game, die)) {
+            GameState next = game;
+            applyMove(next, move);
+            const double score =
+                scoreAfterMove(next, depth - 1, rootSide, hasWon(next));
+            best = maximize ? std::max(best, score) : std::min(best, score);
+        }
+        total += best;
+    }
+    return total / PIECES_PER_SIDE;
+}
+
+} // namespace
+
 // Choose the computer's move at random.
 // Draw a uniform index from the nonempty list with randomEngine and return
 // the move at that index.
@@ -54,4 +101,37 @@ Move chooseGreedyMove(const GameState& game, const std::vector<Move>& moves) {
         }
     }
     return bestMove;
+}
+
+// Score each move from the known root roll in legal-list order.
+// Return the expected scores and immediate-win flags for the moving side.
+std::vector<ScoredMove> scoreSearchMoves(const GameState& game,
+                                        const std::vector<Move>& moves,
+                                        std::uint32_t depth) {
+    std::vector<ScoredMove> scores;
+    scores.reserve(moves.size());
+    for (const Move& move : moves) {
+        GameState next = game;
+        applyMove(next, move);
+        const bool won = hasWon(next);
+        const double score =
+            scoreAfterMove(next, depth - 1, game.currentSide, won);
+        scores.push_back({move, score, won});
+    }
+    return scores;
+}
+
+// Choose the first immediate win or the first best-scoring move.
+// Require a nonempty list and treat rounding-level score differences as ties.
+Move chooseSearchMove(const std::vector<ScoredMove>& scoredMoves) {
+    const ScoredMove* best = &scoredMoves.front();
+    for (const ScoredMove& candidate : scoredMoves) {
+        if (candidate.winsImmediately) {
+            return candidate.move;
+        }
+        if (candidate.score > best->score + SCORE_TOLERANCE) {
+            best = &candidate;
+        }
+    }
+    return best->move;
 }

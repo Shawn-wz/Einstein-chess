@@ -169,6 +169,13 @@ std::optional<LocalGame> loadGame(int number) {
         return std::nullopt;
     }
     std::ifstream input(savePathForNumber(number), std::ios::binary);
+    return readSavedGame(input);
+}
+
+// Restore a game from a stream containing the turn header and board.
+// Return the validated game, or std::nullopt if the stream cannot be read or
+// the position cannot be resumed.
+std::optional<LocalGame> readSavedGame(std::istream& input) {
     LocalGame localGame{};
     if (!input || !readSaveData(input, localGame) || !canResume(localGame)) {
         return std::nullopt;

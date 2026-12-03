@@ -16,7 +16,13 @@
 
 namespace {
 
-enum class Strategy { Random, Greedy };
+enum class StrategyKind { Random, Greedy, Search };
+
+// Store the kind of strategy and its depth for fixed-depth search.
+struct Strategy {
+    StrategyKind kind;
+    std::uint32_t depth = 0;
+};
 
 // Accumulate wins, move counts, and decision times for one color.
 struct SideStats {
@@ -31,18 +37,6 @@ struct MatchStats {
     SideStats blue;
 };
 
-// Parse a strategy name from a command-line argument.
-// Return the matching strategy or std::nullopt for an unrecognized name.
-std::optional<Strategy> parseStrategy(std::string_view name) {
-    if (name == "random") {
-        return Strategy::Random;
-    }
-    if (name == "greedy") {
-        return Strategy::Greedy;
-    }
-    return std::nullopt;
-}
-
 // Parse an unsigned 32-bit decimal argument.
 // Return true and write value if the entire string is valid. If it returns
 // false, the caller should ignore value.
@@ -50,6 +44,37 @@ bool parseUnsigned(std::string_view text, std::uint32_t& value) {
     const char* end = text.data() + text.size();
     const auto result = std::from_chars(text.data(), end, value);
     return result.ec == std::errc{} && result.ptr == end;
+}
+
+// Parse a strategy name from a command-line argument.
+// Return the strategy, including the depth in search<N>, or std::nullopt.
+std::optional<Strategy> parseStrategy(std::string_view name) {
+    if (name == "random") {
+        return Strategy{StrategyKind::Random};
+    }
+    if (name == "greedy") {
+        return Strategy{StrategyKind::Greedy};
+    }
+    constexpr std::string_view searchPrefix = "search";
+    std::uint32_t depth;
+    if (name.substr(0, searchPrefix.size()) == searchPrefix &&
+        parseUnsigned(name.substr(searchPrefix.size()), depth) && depth > 0) {
+        return Strategy{StrategyKind::Search, depth};
+    }
+    return std::nullopt;
+}
+
+// Choose a move using the configured strategy and the nonempty legal list.
+// Return the selected move, advancing moveEngine for the random strategy.
+Move chooseMove(Strategy strategy, const GameState& game,
+                const std::vector<Move>& moves, std::mt19937& moveEngine) {
+    if (strategy.kind == StrategyKind::Search) {
+        return chooseSearchMove(scoreSearchMoves(game, moves, strategy.depth));
+    }
+    if (strategy.kind == StrategyKind::Greedy) {
+        return chooseGreedyMove(game, moves);
+    }
+    return chooseRandomMove(moves, moveEngine);
 }
 
 // Play one game from the supplied starting state.
@@ -70,9 +95,7 @@ void playGame(GameState game, Strategy red, Strategy blue,
 
         // Time the strategy call between move generation and execution.
         const auto start = Clock::now();
-        const Move move = strategy == Strategy::Greedy
-                              ? chooseGreedyMove(game, moves)
-                              : chooseRandomMove(moves, moveEngine);
+        const Move move = chooseMove(strategy, game, moves, moveEngine);
         const auto elapsed = Clock::now() - start;
         const double micros =
             std::chrono::duration<double, std::micro>(elapsed).count();
@@ -138,7 +161,8 @@ int main(int argc, char* argv[]) {
         !parseUnsigned(argv[4], seed)) {
         std::cerr << "Usage: Einstein-match.exe <red> <blue> "
                      "<games-per-assignment> <seed>\n"
-                  << "Strategies: random, greedy. Seed: 0-4294967295.\n";
+                  << "Strategies: random, greedy, search<N> (e.g. search3).\n"
+                  << "Seed: 0-4294967295.\n";
         return 1;
     }
 

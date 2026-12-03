@@ -1,5 +1,5 @@
-# Build the local game, or use -Match to build the AI match tool.
-# Usage: .\build.ps1 [-Match]
+# Build the local game, the AI match tool, or the position search tool.
+# Usage: .\build.ps1 [-Match | -Search]
 #
 # The build runs with a minimal PATH: only the compiler's own bin directory plus
 # the Windows system directories. Other toolchains on PATH (Conda's
@@ -8,19 +8,28 @@
 # before the MSYS2 directory, g++ loads the wrong version and dies with exit
 # code 1 without printing anything.
 
-param([switch]$Match)
+param([switch]$Match, [switch]$Search)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $flags = @('-std=c++17', '-Wall', '-Wextra', '-Wpedantic', '-static')
+if ($Match -and $Search) {
+    throw 'Choose either -Match or -Search.'
+}
 if ($Match) {
     $program = 'Einstein-match'
     $sources = @('match.cpp', 'game.cpp', 'ai.cpp')
-    # Use an optimized build when measuring strategy time.
-    $flags += '-O2'
+} elseif ($Search) {
+    $program = 'Einstein-search'
+    $sources = @('tests/search.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+    $flags += '-I.'
 } else {
     $program = 'Einstein-chess'
     $sources = @('main.cpp', 'console.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+}
+if ($Match -or $Search) {
+    # Optimize the build for evaluating search and move time.
+    $flags += '-O2'
 }
 $buildDir = Join-Path $root 'build'
 $exe = Join-Path $buildDir "$program.exe"

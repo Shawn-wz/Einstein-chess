@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <iosfwd>
 #include <optional>
 #include <vector>
 
@@ -23,3 +24,7 @@ std::vector<int> getSaveNumbers();
 // Load the game saved under the given number.
 // Return a restored game, or std::nullopt for an invalid number or unreadable save.
 std::optional<LocalGame> loadGame(int number);
+
+// Read a single game in the text save format from input.
+// Return a resumable game, or std::nullopt for an invalid or unreadable save.
+std::optional<LocalGame> readSavedGame(std::istream& input);
