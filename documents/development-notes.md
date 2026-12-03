@@ -128,6 +128,23 @@ C++ 每次输出一行 JSON，包含 `game_id`、`board`、`side`、`die`、`leg
 
 Python 读取后补上 `best_actions`，以及长度为 18 的 `legal_mask` 和 `target_policy`。有立即获胜动作时，两种模式都在这些动作间均分概率。其余局面的 `best_actions` 记录与最高搜索分相差至多 `1e-9` 的动作。默认 `--mode soft` 对合法动作分数做 softmax，`--temperature` 默认为 `1.0`，须为有限正数。使用 `--mode hard` 时，标签概率均分给 `best_actions`。上面的示例含有立即获胜的动作，因此两种模式会给出相同标签。
 
+### 从自动对局导出训练样本
+
+```powershell
+.\build.ps1 -Match
+.\build\Einstein-match.exe search3 greedy 3 42 --export .\build\samples.jsonl 100
+```
+
+`--export` 后依次传入 JSONL 路径和首局 ID。示例生成原配色三局（ID 为 100–102）和换色三局（ID 为 103–105）。每对换色对局的 ID 相差 3。合并不同批次时，为每批指定互不重叠的 ID 范围。若输出文件已存在，命令会覆盖它。
+
+每回合在掷骰后、执行走法前导出一条样本，所有合法走法均由深度 3 的 Expectiminimax 打分。执棋方照常使用命令指定的策略，若该策略是 `search3`，就复用其选步时计算的分数。终端继续报告对局统计。额外的样本搜索与文件写入均在选步计时之外。
+
+样本字段与单局面导出相同。可以用现有 Python 脚本查看 soft 或 hard 标签。
+
+```powershell
+Get-Content .\build\samples.jsonl | conda run --no-capture-output -n einstein-ai python .\training\read_sample.py --mode soft
+```
+
 ## Git 分支
 
 - `main` 保持可编译、可运行，随时可以用于演示。改注释、修文档和经过验证的小修可以直接提交到 `main`。

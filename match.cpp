@@ -2,19 +2,25 @@
 #include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <random>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "ai.h"
 #include "game.h"
+#include "training/sample.h"
 
 namespace {
+
+constexpr std::uint32_t SAMPLE_DEPTH = 3;
 
 enum class StrategyKind { Random, Greedy, Search };
 
@@ -66,10 +72,17 @@ std::optional<Strategy> parseStrategy(std::string_view name) {
 
 // Choose a move using the configured strategy and the nonempty legal list.
 // Return the selected move, advancing moveEngine for the random strategy.
+// If sampleScores is supplied and search uses SAMPLE_DEPTH, store its scores there.
 Move chooseMove(Strategy strategy, const GameState& game,
-                const std::vector<Move>& moves, std::mt19937& moveEngine) {
+                const std::vector<Move>& moves, std::mt19937& moveEngine,
+                std::vector<ScoredMove>* sampleScores) {
     if (strategy.kind == StrategyKind::Search) {
-        return chooseSearchMove(scoreSearchMoves(game, moves, strategy.depth));
+        auto scores = scoreSearchMoves(game, moves, strategy.depth);
+        const Move move = chooseSearchMove(scores);
+        if (sampleScores && strategy.depth == SAMPLE_DEPTH) {
+            *sampleScores = std::move(scores);
+        }
+        return move;
     }
     if (strategy.kind == StrategyKind::Greedy) {
         return chooseGreedyMove(game, moves);
@@ -79,8 +92,10 @@ Move chooseMove(Strategy strategy, const GameState& game,
 
 // Play one game from the supplied starting state.
 // Add each side's moves and decision times to stats and credit the winner.
+// If samples is supplied, write each position before its move using gameId.
 void playGame(GameState game, Strategy red, Strategy blue,
-              std::uint32_t diceSeed, std::uint32_t moveSeed, MatchStats& stats) {
+              std::uint32_t diceSeed, std::uint32_t moveSeed, MatchStats& stats,
+              std::uint32_t gameId, std::ostream* samples) {
     using Clock = std::chrono::steady_clock;
     // Keep dice rolls repeatable regardless of how often a strategy draws.
     std::mt19937 diceEngine(diceSeed);
@@ -91,17 +106,28 @@ void playGame(GameState game, Strategy red, Strategy blue,
         const bool redTurn = game.currentSide == RED;
         const Strategy strategy = redTurn ? red : blue;
         SideStats& side = redTurn ? stats.red : stats.blue;
-        const std::vector<Move> moves = getLegalMoves(game, rollDie(diceEngine));
+        const int die = rollDie(diceEngine);
+        const std::vector<Move> moves = getLegalMoves(game, die);
 
         // Time the strategy call between move generation and execution.
+        std::vector<ScoredMove> sampleScores;
         const auto start = Clock::now();
-        const Move move = chooseMove(strategy, game, moves, moveEngine);
+        const Move move = chooseMove(strategy, game, moves, moveEngine,
+                                     samples ? &sampleScores : nullptr);
         const auto elapsed = Clock::now() - start;
         const double micros =
             std::chrono::duration<double, std::micro>(elapsed).count();
         ++side.moves;
         side.totalMicros += micros;
         side.maxMicros = std::max(side.maxMicros, micros);
+
+        if (samples) {
+            // Reuse depth-3 scores when the playing strategy already computed them.
+            if (sampleScores.empty()) {
+                sampleScores = scoreSearchMoves(game, moves, SAMPLE_DEPTH);
+            }
+            writeTrainingSample(*samples, gameId, game, die, sampleScores);
+        }
 
         applyMove(game, move);
         if (hasWon(game)) {
@@ -115,8 +141,10 @@ void playGame(GameState game, Strategy red, Strategy blue,
 // Play a batch of games with one red and blue strategy assignment.
 // Return the combined statistics for each side. Reusing seed generates the
 // same openings and per-game seeds for the swapped assignment.
+// If samples is supplied, write each game's samples starting at firstGameId.
 MatchStats runMatch(Strategy red, Strategy blue, std::uint32_t games,
-                    std::uint32_t seed) {
+                    std::uint32_t seed, std::uint32_t firstGameId,
+                    std::ostream* samples) {
     std::mt19937 setupEngine(seed);
     MatchStats stats;
     for (std::uint32_t i = 0; i < games; ++i) {
@@ -130,7 +158,10 @@ MatchStats runMatch(Strategy red, Strategy blue, std::uint32_t games,
         const std::uint32_t diceSeed = setupEngine();
         const std::uint32_t moveSeed = setupEngine();
         playGame(createGame(RED, redOpening, blueOpening), red, blue, diceSeed,
-                 moveSeed, stats);
+                 moveSeed, stats, firstGameId + i, samples);
+        if (samples && !*samples) {
+            break;
+        }
     }
     return stats;
 }
@@ -150,32 +181,65 @@ void printStats(std::string_view color, std::string_view strategy,
 } // namespace
 
 // Run both color assignments using the command-line arguments.
-// Print the results to stdout and return 0 on success. For invalid arguments,
-// print usage to stderr and return 1.
+// Print the results to stdout and optionally write scored positions to a file.
+// Return 0 on success or 1 after reporting invalid arguments or a file error.
 int main(int argc, char* argv[]) {
-    const auto red = argc == 5 ? parseStrategy(argv[1]) : std::nullopt;
-    const auto blue = argc == 5 ? parseStrategy(argv[2]) : std::nullopt;
+    const bool exportSamples = argc == 8 && std::string_view(argv[5]) == "--export";
+    const bool validArgCount = argc == 5 || exportSamples;
+    const auto red = validArgCount ? parseStrategy(argv[1]) : std::nullopt;
+    const auto blue = validArgCount ? parseStrategy(argv[2]) : std::nullopt;
     std::uint32_t games;
     std::uint32_t seed;
+    std::uint32_t firstGameId = 0;
     if (!red || !blue || !parseUnsigned(argv[3], games) || games == 0 ||
-        !parseUnsigned(argv[4], seed)) {
+        !parseUnsigned(argv[4], seed) ||
+        (exportSamples && !parseUnsigned(argv[7], firstGameId))) {
         std::cerr << "Usage: Einstein-match.exe <red> <blue> "
-                     "<games-per-assignment> <seed>\n"
+                     "<games-per-assignment> <seed> "
+                     "[--export <jsonl-path> <first-game-id>]\n"
                   << "Strategies: random, greedy, search<N> (e.g. search3).\n"
                   << "Seed: 0-4294967295.\n";
         return 1;
     }
 
+    std::ofstream sampleFile;
+    std::ostream* samples = nullptr;
+    if (exportSamples) {
+        const auto lastGameId = firstGameId + 2 * std::uint64_t{games} - 1;
+        if (lastGameId > std::numeric_limits<std::uint32_t>::max()) {
+            std::cerr << "Game IDs must fit in the range 0-4294967295.\n";
+            return 1;
+        }
+        sampleFile.open(argv[6]);
+        if (!sampleFile) {
+            std::cerr << "Could not open sample file: " << argv[6] << '\n';
+            return 1;
+        }
+        samples = &sampleFile;
+    }
+
     std::cout << "Seed " << seed << ", " << games << " games per assignment\n"
               << std::fixed << std::setprecision(2);
 
-    const MatchStats first = runMatch(*red, *blue, games, seed);
+    const MatchStats first = runMatch(*red, *blue, games, seed, firstGameId, samples);
+    if (exportSamples && !sampleFile) {
+        std::cerr << "Could not write sample file: " << argv[6] << '\n';
+        return 1;
+    }
     std::cout << "\nOriginal assignment\n";
     printStats("Red", argv[1], first.red, games);
     printStats("Blue", argv[2], first.blue, games);
 
     // Assign each strategy the other color and reuse the same batch seed.
-    const MatchStats swapped = runMatch(*blue, *red, games, seed);
+    const MatchStats swapped =
+        runMatch(*blue, *red, games, seed, firstGameId + games, samples);
+    if (exportSamples) {
+        sampleFile.close();
+        if (!sampleFile) {
+            std::cerr << "Could not write sample file: " << argv[6] << '\n';
+            return 1;
+        }
+    }
     std::cout << "\nSwapped assignment\n";
     printStats("Red", argv[2], swapped.red, games);
     printStats("Blue", argv[1], swapped.blue, games);
