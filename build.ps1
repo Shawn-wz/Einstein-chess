@@ -1,5 +1,5 @@
-# Build Einstein-chess into build\Einstein-chess.exe
-# Usage: in the project root, run  .\build.ps1
+# Build the console or GUI version of Einstein-chess.
+# Usage: in the project root, run .\build.ps1 or .\build.ps1 -Gui
 #
 # The build runs with a minimal PATH: only the compiler's own bin directory plus
 # the Windows system directories. Other toolchains on PATH (Conda's
@@ -8,16 +8,26 @@
 # before the MSYS2 directory, g++ loads the wrong version and dies with exit
 # code 1 without printing anything.
 
+param([switch]$Gui)
+
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $sources = @('main.cpp', 'console.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 $buildDir = Join-Path $root 'build'
+if ($Gui) {
+    $sources = @('gui_main.cpp', 'game.cpp')
+    $buildDir = Join-Path $buildDir 'gui'
+}
+$sources = $sources | ForEach-Object { Join-Path $root $_ }
 $exe = Join-Path $buildDir 'Einstein-chess.exe'
 $temp = Join-Path $buildDir 'Einstein-chess.new.exe'
 
 # 1. Locate g++: PATH first, then the usual MSYS2 install directories, so the
 #    script also works in terminals that do not inherit the MSYS2 PATH entry.
 $gxx = (Get-Command g++ -ErrorAction SilentlyContinue).Source
+if ($Gui -and (Test-Path 'C:\msys64\ucrt64\bin\g++.exe')) {
+    $gxx = 'C:\msys64\ucrt64\bin\g++.exe'
+}
 if (-not $gxx) {
     $knownPaths = @(
         'C:\msys64\ucrt64\bin\g++.exe',
@@ -35,6 +45,37 @@ $binDir = Split-Path $gxx -Parent
 $minimalPath = "$binDir;$env:SystemRoot\System32;$env:SystemRoot"
 Write-Host "Compiler: $gxx"
 
+$compilerArgs = @('-std=c++17', '-Wall', '-Wextra', '-Wpedantic', '-static')
+if ($Gui) {
+    $compilerRoot = Split-Path $binDir -Parent
+    if ((Split-Path $compilerRoot -Leaf) -ne 'ucrt64') {
+        throw 'The GUI build requires MSYS2 UCRT64 g++. Add its bin directory to PATH.'
+    }
+
+    # Use the project-local packages when present, otherwise use MSYS2's packages.
+    $raylibRoot = Join-Path $root 'build\gui-deps\ucrt64'
+    if (-not (Test-Path (Join-Path $raylibRoot 'include\raylib.h'))) {
+        $raylibRoot = $compilerRoot
+    }
+    $raylibLibrary = Join-Path $raylibRoot 'lib\libraylib.a'
+    $glfwLibrary = Join-Path $raylibRoot 'lib\libglfw3.dll.a'
+    $glfwDll = Join-Path $raylibRoot 'bin\glfw3.dll'
+    foreach ($file in @((Join-Path $raylibRoot 'include\raylib.h'),
+                        $raylibLibrary, $glfwLibrary, $glfwDll)) {
+        if (-not (Test-Path $file)) {
+            throw 'GUI dependencies are missing. See documents/development-notes.md for the raylib and GLFW setup.'
+        }
+    }
+
+    $compilerArgs += @('-mwindows', '-isystem', (Join-Path $raylibRoot 'include'))
+    $compilerArgs += $sources
+    # MSYS2's raylib archive calls GLFW through its DLL import library.
+    $compilerArgs += @($raylibLibrary, $glfwLibrary, '-lopengl32', '-lgdi32', '-lwinmm')
+} else {
+    $compilerArgs += $sources
+}
+$compilerArgs += @('-o', $temp)
+
 # 2. Warn about directories that ship competing copies of the compiler's DLLs.
 $dllNames = @('libstdc++-6.dll', 'libwinpthread-1.dll', 'msys-2.0.dll')
 foreach ($dir in ($env:PATH -split ';')) {
@@ -47,11 +88,12 @@ foreach ($dir in ($env:PATH -split ';')) {
     }
 }
 
-# 3. The linker cannot create build\Einstein-chess.exe if build\ is missing.
+# 3. Create the output directory before linking.
 New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
 
-# 4. A running program locks the exe on Windows, so stop it before linking.
-$running = Get-Process -Name 'Einstein-chess' -ErrorAction SilentlyContinue
+# 4. Windows locks a running executable. Stop only the build being replaced.
+$running = Get-Process -Name 'Einstein-chess' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $exe }
 if ($running) {
     Write-Host 'Stopping running Einstein-chess.exe ...'
     $running | Stop-Process -Force
@@ -62,7 +104,7 @@ if ($running) {
 $originalPath = $env:PATH
 try {
     $env:PATH = $minimalPath
-    & $gxx -std=c++17 -Wall -Wextra -Wpedantic -static $sources -o $temp
+    & $gxx @compilerArgs
     $code = $LASTEXITCODE
 } finally {
     $env:PATH = $originalPath
@@ -73,12 +115,16 @@ if ($code -ne 0) {
     Write-Host ''
     Write-Host 'Reproduce the failure by hand with the same minimal PATH:' -ForegroundColor Yellow
     Write-Host "  `$env:PATH = '$minimalPath'"
-    Write-Host "  & '$gxx' -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp console.cpp game.cpp ai.cpp save.cpp -o build\probe.exe"
+    $quotedArgs = $compilerArgs | ForEach-Object { "'$($_ -replace "'", "''")'" }
+    Write-Host "  & '$gxx' $($quotedArgs -join ' ')"
     Write-Host 'If MSYS2 was just installed or half-updated, finish it with:' -ForegroundColor Yellow
     Write-Host '  C:\msys64\usr\bin\bash -lc "pacman -Syu"   (then reopen the terminal)'
     exit $code
 }
 
+if ($Gui) {
+    Copy-Item -LiteralPath $glfwDll -Destination $buildDir -Force
+}
 Move-Item -Path $temp -Destination $exe -Force
 Write-Host "Built $exe" -ForegroundColor Green
 Write-Host "  time: $((Get-Item $exe).LastWriteTime)  size: $((Get-Item $exe).Length) bytes"

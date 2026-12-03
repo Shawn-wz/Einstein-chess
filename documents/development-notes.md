@@ -36,21 +36,22 @@
 
 | 文件或目录 | 用途 |
 | --- | --- |
-| `main.cpp` | 程序入口、主菜单和回合流程 |
+| `main.cpp` | 终端版入口、主菜单和回合流程 |
+| `gui_main.cpp` | 图形版入口，负责窗口、棋盘绘制和鼠标选格 |
 | `botzone.cpp` | Botzone 独立入口，读取裁判请求并输出 JSON 应答 |
 | `console.h`、`console.cpp` | 棋盘与走法显示、终端输入校验 |
 | `game.h`、`game.cpp` | 棋盘与走法的数据定义、游戏规则和状态更新 |
 | `ai.h`、`ai.cpp` | 加入独立电脑策略时存放选步逻辑 |
 | `save.h`、`save.cpp` | 本地对局状态、纯文本存盘和读盘 |
-| `build.ps1` | 编译脚本，生成 `build/Einstein-chess.exe` |
-| `README.md` | 中文项目介绍、编译和运行命令、操作方式 |
+| `build.ps1` | 编译脚本，默认生成 `build/Einstein-chess.exe`，加 `-Gui` 生成 `build/gui/Einstein-chess.exe` |
+| `README.md` | 暂时留空，开发说明记在本文档中 |
 | `guideline.md`、`rules.md` | 中文进度大纲和棋局规则，各自按需维护 |
 | `tests/` | 需要保存可重复运行的测试时再建立 |
 | `build/` | 需要集中存放可执行文件等编译产物时使用 |
 
 ## 本地编译与运行
 
-在项目根目录的 PowerShell 中执行以下命令。`build.ps1` 负责调用 `g++`，把五个源文件编译成 `build/Einstein-chess.exe`。
+在项目根目录的 PowerShell 中执行以下命令。`build.ps1` 默认调用 `g++`，把五个源文件编译成终端版 `build/Einstein-chess.exe`。
 
 ```powershell
 .\build.ps1
@@ -91,6 +92,27 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp console.cpp game.cpp ai
 测试时可用 `.\build\Einstein-chess.exe --seed 42` 指定对局种子。省略 `--seed` 时，程序通过 `std::random_device` 取得对局种子。提示引擎默认使用同一个初始种子，也可用 `.\build\Einstein-chess.exe --seed 42 --hint-seed 7` 单独指定。两个种子均可取 0 到 4294967295，参数顺序不限。
 
 对局和提示各自维护引擎状态。固定对局种子、阵营、布阵和走法可以复现电脑布阵、骰点和电脑走法。再固定提示种子和提示请求顺序，可以复现建议。提示引擎在每次启动时初始化，并在本次运行中持续使用。
+
+### 编译和运行图形版
+
+图形版使用 C++17、MSYS2 UCRT64 的 `g++` 和 raylib。首次配置时，在 **MSYS2 UCRT64** 终端运行以下命令。GLFW 会作为 raylib 的依赖一同安装。
+
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
+```
+
+也可以下载 MSYS2 的 UCRT64 安装包并核对 SHA256，再将两个包中的 `ucrt64/` 解压到 `build/gui-deps/`，得到 `build/gui-deps/ucrt64/`。如果这个目录下已有 `include/raylib.h`，脚本便从该目录读取依赖。 [raylib 安装包](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-raylib) · [GLFW 安装包](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-glfw)
+
+在项目根目录运行以下两条 PowerShell 命令即可编译并打开棋盘。
+
+```powershell
+.\build.ps1 -Gui
+.\build\gui\Einstein-chess.exe
+```
+
+脚本静态链接 raylib，并把 `glfw3.dll` 复制到 `build/gui/`。移动图形版时，让 `Einstein-chess.exe` 和 `glfw3.dll` 保持在同一目录。
+
+棋盘原型显示固定的合法开局。左键点击棋格可高亮该格，右侧显示 `(x, y)` 坐标。点击棋盘外会保留当前选中格。按 `Esc` 或点击窗口关闭按钮退出。
 
 ### 单独编译 Botzone 入口
 
