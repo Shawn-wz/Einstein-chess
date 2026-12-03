@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -122,11 +123,30 @@ void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
     }
 }
 
-// Read a valid move number, or return zero when input ends.
+// Wait for the player to roll or return to the menu.
+bool readRollCommand() {
+    std::cout << "\nPress Enter to roll or M for the main menu: ";
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (line.empty()) {
+            return true;
+        }
+        if (line == "m" || line == "M") {
+            return false;
+        }
+        std::cout << "Press Enter to roll or M for the main menu: ";
+    }
+    return false;
+}
+
+// Read a valid move number, or return zero for the menu or end of input.
 int readMoveNumber(int moveCount) {
     std::string line;
-    std::cout << "Choose a move (1-" << moveCount << "): ";
+    std::cout << "Choose a move (1-" << moveCount << ") or M for the main menu: ";
     while (std::getline(std::cin, line)) {
+        if (line == "m" || line == "M") {
+            return 0;
+        }
         std::istringstream input(line);
         int number;
         char extra;
@@ -134,7 +154,7 @@ int readMoveNumber(int moveCount) {
             number <= moveCount) {
             return number;
         }
-        std::cout << "Invalid move number. Enter 1-" << moveCount << ": ";
+        std::cout << "Invalid move number. Enter 1-" << moveCount << " or M: ";
     }
     return 0;
 }
@@ -153,17 +173,20 @@ bool playMove(GameState& game, const Move& move) {
     return won;
 }
 
-// Run the game until someone wins or player input ends.
-void playGame(LocalGame& localGame, std::mt19937& randomEngine) {
+// Play until a win, a menu request, or the end of input. Return true on a win.
+bool playGame(LocalGame& localGame, std::mt19937& randomEngine) {
     GameState& game = localGame.state;
     std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
     while (true) {
+        const bool playerTurn = game.currentSide == game.playerSide;
         const bool needsRoll = localGame.die == 0;
         if (needsRoll) {
+            if (playerTurn && !readRollCommand()) {
+                return false;
+            }
             localGame.die = rollDie(randomEngine);
         }
 
-        const bool playerTurn = game.currentSide == game.playerSide;
         std::cout << '\n'
                   << (game.currentSide == RED ? "Red" : "Blue")
                   << (playerTurn ? " (you)" : " (computer)")
@@ -176,7 +199,7 @@ void playGame(LocalGame& localGame, std::mt19937& randomEngine) {
             printMoveChoices(game, moves);
             int moveNumber = readMoveNumber(moves.size());
             if (moveNumber == 0) {
-                return;
+                return false;
             }
             move = moves[moveNumber - 1];
         } else {
@@ -187,7 +210,7 @@ void playGame(LocalGame& localGame, std::mt19937& randomEngine) {
         const bool won = playMove(game, move);
         localGame.die = 0;
         if (won) {
-            return;
+            return true;
         }
         game.currentSide = -game.currentSide;
     }
@@ -200,19 +223,8 @@ bool parseSeed(const std::string& text, std::uint32_t& seedValue) {
     return result.ec == std::errc{} && result.ptr == end;
 }
 
-// Run one local game between the player and the computer.
-int main(int argc, char* argv[]) {
-    // Use a supplied seed for repeatable runs or obtain one from random_device.
-    std::uint32_t seedValue;
-    if (argc == 1) {
-        std::random_device seed;
-        seedValue = seed();
-    } else if (argc != 3 || std::string(argv[1]) != "--seed" ||
-               !parseSeed(argv[2], seedValue)) {
-        std::cerr << "Usage: Einstein-chess.exe [--seed <0-4294967295>]\n";
-        return 1;
-    }
-
+// Read the player's side and opening, then display the new board.
+std::optional<LocalGame> startNewGame(std::mt19937& randomEngine) {
     // Ask the player to choose a side.
     std::string choice;
     std::cout << "Choose your side (1 = Red, 2 = Blue): ";
@@ -223,18 +235,16 @@ int main(int argc, char* argv[]) {
         std::cout << "Please enter 1 for Red or 2 for Blue: ";
     }
     if (!std::cin) {
-        return 0;
+        return std::nullopt;
     }
 
     // Read the player's arrangement for the chosen corner.
     int playerSide = choice == "1" ? RED : BLUE;
     OpeningOrder playerOpening;
     if (!readOpeningOrder(playerSide, playerOpening)) {
-        return 0;
+        return std::nullopt;
     }
 
-    // Share one engine for the opening, dice rolls, and computer moves.
-    std::mt19937 randomEngine(seedValue);
     // Fill the computer's opening with 1 through 6 before shuffling it.
     OpeningOrder computerOpening;
     std::iota(computerOpening.begin(), computerOpening.end(), 1);
@@ -256,6 +266,54 @@ int main(int argc, char* argv[]) {
               << (game.currentSide == game.playerSide ? "you" : "computer")
               << ").\n";
 
-    playGame(localGame, randomEngine);
+    return localGame;
+}
+
+// Run the main menu with one local game in memory.
+int main(int argc, char* argv[]) {
+    // Use a supplied seed for repeatable runs or obtain one from random_device.
+    std::uint32_t seedValue;
+    if (argc == 1) {
+        std::random_device seed;
+        seedValue = seed();
+    } else if (argc != 3 || std::string(argv[1]) != "--seed" ||
+               !parseSeed(argv[2], seedValue)) {
+        std::cerr << "Usage: Einstein-chess.exe [--seed <0-4294967295>]\n";
+        return 1;
+    }
+
+    // Share the engine across openings, dice rolls, and computer moves.
+    std::mt19937 randomEngine(seedValue);
+    std::optional<LocalGame> currentGame;
+    while (std::cin) {
+        std::cout << "\nMain menu\n1. New game\n2. Continue\n3. Exit\n"
+                  << "Choose 1-3: ";
+        std::string choice;
+        if (!std::getline(std::cin, choice) || choice == "3") {
+            break;
+        }
+
+        if (choice == "1") {
+            currentGame = startNewGame(randomEngine);
+            if (!currentGame) {
+                break;
+            }
+        } else if (choice == "2") {
+            if (!currentGame) {
+                std::cout << "No game to continue.\n";
+                continue;
+            }
+            std::cout << "\nCurrent board\n";
+            printBoard(currentGame->state);
+        } else {
+            std::cout << "Invalid menu choice. Enter 1, 2, or 3.\n";
+            continue;
+        }
+
+        // Keep paused games available and clear finished games.
+        if (playGame(*currentGame, randomEngine)) {
+            currentGame.reset();
+        }
+    }
     return 0;
 }
