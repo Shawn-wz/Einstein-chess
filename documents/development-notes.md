@@ -42,7 +42,8 @@
 | `console.h`、`console.cpp` | 棋盘与走法显示、终端输入校验 |
 | `game.h`、`game.cpp` | 棋盘与走法的数据定义、游戏规则和状态更新 |
 | `ai.h`、`ai.cpp` | 加入独立电脑策略时存放选步逻辑 |
-| `save.h`、`save.cpp` | 本地对局状态、纯文本存盘和读盘 |
+| `local_game.h`、`local_game.cpp` | 本地对局状态、创建新局、掷骰、走棋和悔棋 |
+| `save.h`、`save.cpp` | 本地对局的纯文本存盘和读盘 |
 | `build.ps1` | 编译脚本，默认生成 `build/Einstein-chess.exe`，加 `-Gui` 生成 `build/gui/Einstein-chess.exe` |
 | `README.md` | 暂时留空，开发说明记在本文档中 |
 | `guideline.md`、`rules.md` | 中文进度大纲和棋局规则，各自按需维护 |
@@ -51,7 +52,7 @@
 
 ## 本地编译与运行
 
-在项目根目录的 PowerShell 中执行以下命令。`build.ps1` 默认调用 `g++`，把五个源文件编译成终端版 `build/Einstein-chess.exe`。
+在项目根目录的 PowerShell 中执行以下命令。`build.ps1` 默认调用 `g++` 编译终端版 `build/Einstein-chess.exe`。
 
 ```powershell
 .\build.ps1
@@ -86,7 +87,7 @@
 
 ```powershell
 $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
-g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp console.cpp game.cpp ai.cpp save.cpp -o build/Einstein-chess.exe
+g++ -std=c++17 -Wall -Wextra -Wpedantic -static main.cpp console.cpp local_game.cpp game.cpp ai.cpp save.cpp -o build/Einstein-chess.exe
 ```
 
 测试时可用 `.\build\Einstein-chess.exe --seed 42` 指定对局种子。省略 `--seed` 时，程序通过 `std::random_device` 取得对局种子。提示引擎默认使用同一个初始种子，也可用 `.\build\Einstein-chess.exe --seed 42 --hint-seed 7` 单独指定。两个种子均可取 0 到 4294967295，参数顺序不限。
@@ -113,6 +114,15 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 脚本静态链接 raylib，并把 `glfw3.dll` 复制到 `build/gui/`。移动图形版时，让 `Einstein-chess.exe` 和 `glfw3.dll` 保持在同一目录。
 
 棋盘原型显示固定的合法开局。左键点击棋格可高亮该格，右侧显示 `(x, y)` 坐标。点击棋盘外会保留当前选中格。按 `Esc` 或点击窗口关闭按钮退出。
+
+### 本地对局接口
+
+- `createLocalGame` 接收玩家阵营、布阵顺序和随机引擎状态，随机排列电脑棋子，并创建红方先手的对局。
+- `rollLocalDie` 保存本回合骰点。重复调用会返回同一点数，已有骰点时可以用 `getLegalMoves(game.state, game.die)` 查询合法走法。
+- `playPlayerMove` 执行一条合法走法。`playComputerTurn` 执行一个电脑回合，已有骰点时沿用，否则先掷骰。每步记录走子前的棋盘和骰点，并清空骰点。若对局继续则换手，若分出胜负则保留胜方为当前行动方，供界面用 `hasWon(game.state)` 判断终局。
+- `undoLocalMove` 回到上一次玩家走子前，恢复棋盘、骰点和该时刻的随机引擎状态，并移除从那一步开始的历史记录。
+
+本地对局操作由调用方按次触发。终端版负责读取命令和显示结果，图形版接入对弈时可用按钮和棋格点击调用这些操作。
 
 ### 单独编译 Botzone 入口
 

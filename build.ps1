@@ -12,7 +12,7 @@ param([switch]$Gui)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$sources = @('main.cpp', 'console.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+$sources = @('main.cpp', 'console.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 $buildDir = Join-Path $root 'build'
 if ($Gui) {
     $sources = @('gui_main.cpp', 'game.cpp')

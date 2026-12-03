@@ -1,9 +1,6 @@
-#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <iostream>
-#include <iterator>
-#include <numeric>
 #include <optional>
 #include <random>
 #include <string>
@@ -14,54 +11,46 @@
 #include "ai.h"
 #include "console.h"
 #include "game.h"
+#include "local_game.h"
 #include "save.h"
 
-// Restore the latest player turn and remove it and any later computer moves.
-// Print the restored board or report that no move can be undone.
+// Undo the latest player move and display the result.
+// Restore the board, roll, and random engine and trim the history on success.
+// Print the restored board or report to stdout that no player move can be undone.
 void undoMove(LocalGame& game) {
-    auto& history = game.history;
-    const auto turn = std::find_if(history.rbegin(), history.rend(), [](const TurnRecord& record) {
-        return record.randomEngine.has_value();
-    });
-    if (turn == history.rend()) {
+    if (!undoLocalMove(game)) {
         std::cout << "No player move to undo.\n";
         return;
     }
 
-    game.state = std::move(turn->before);
-    game.die = turn->die;
-    game.randomEngine = *turn->randomEngine;
-    history.erase(std::prev(turn.base()), history.end());
     std::cout << "\nMove undone. Restored board\n";
     printBoard(game.state);
 }
 
-// Execute a move and check for a win.
-// Update game for the legal move and print the move, board, and any winner
-// to stdout. Return whether the mover won. The caller handles switching sides.
-bool playMove(GameState& game, const Move& move) {
-    applyMove(game, move);
-    bool won = hasWon(game);
+// Print a completed move, the resulting board, and any winner to stdout.
+// Return true if the resulting position ends the game, or false if play continues.
+bool printPlayedMove(const GameState& game, const Move& move) {
     std::cout << "\nBoard after ";
     printMove(move);
     std::cout << '\n';
     printBoard(game);
+    const bool won = hasWon(game);
     if (won) {
         std::cout << (game.currentSide == RED ? "Red" : "Blue") << " wins!\n";
     }
     return won;
 }
 
-// Run the turns of a local game.
-// Read commands from stdin, record each move, and display play on stdout.
-// Advance hintEngine when choosing a new suggestion.
-// Return true at a win, or false when play is paused.
+// Run an unfinished local game through the terminal.
+// Read turn commands from stdin and print rolls, moves, and boards to stdout.
+// Update the board, roll, history, and game engine as play advances. Advance
+// hintEngine for each new suggestion. Return true at a win, or false on leaving
+// play, reaching EOF, or failing to apply a move.
 bool playGame(LocalGame& localGame, std::mt19937& hintEngine) {
-    GameState& game = localGame.state;
-    std::mt19937& randomEngine = localGame.randomEngine;
-    std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
+    const GameState& game = localGame.state;
     while (true) {
         const bool playerTurn = game.currentSide == game.playerSide;
+        // A paused or restored turn can already have a dice roll.
         const bool needsRoll = localGame.die == 0;
         if (needsRoll) {
             if (playerTurn) {
@@ -74,7 +63,7 @@ bool playGame(LocalGame& localGame, std::mt19937& hintEngine) {
                     continue;
                 }
             }
-            localGame.die = rollDie(randomEngine);
+            rollLocalDie(localGame);
         }
 
         std::cout << '\n'
@@ -82,15 +71,14 @@ bool playGame(LocalGame& localGame, std::mt19937& hintEngine) {
                   << (playerTurn ? " (you)" : " (computer)")
                   << (needsRoll ? " rolls " : " already rolled ")
                   << localGame.die << '\n';
-        const std::vector<Move> moves = getLegalMoves(game, localGame.die);
-
         Move move;
-        std::optional<std::mt19937> checkpoint;
         if (playerTurn) {
+            const std::vector<Move> moves = getLegalMoves(game, localGame.die);
             printMoveChoices(game, moves);
             const int moveCount = static_cast<int>(moves.size());
             TurnInput input = readMoveCommand(moveCount);
             if (input.action == TurnAction::Hint) {
+                // Repeat the same suggestion until the player chooses another action.
                 const Move hint = chooseRandomMove(moves, hintEngine);
                 do {
                     printMoveHint(game, moves, hint);
@@ -104,21 +92,21 @@ bool playGame(LocalGame& localGame, std::mt19937& hintEngine) {
                 undoMove(localGame);
                 continue;
             }
-            // Resume this player turn with the same roll and subsequent random draws.
-            checkpoint = randomEngine;
             move = moves[input.moveNumber - 1];
+            if (!playPlayerMove(localGame, move)) {
+                return false;
+            }
         } else {
-            move = chooseRandomMove(moves, randomEngine);
+            const auto computerMove = playComputerTurn(localGame);
+            if (!computerMove) {
+                return false;
+            }
+            move = *computerMove;
         }
 
-        localGame.history.push_back({game, move, localGame.die, std::move(checkpoint)});
-        // Finish the turn and switch sides only if the game continues.
-        const bool won = playMove(game, move);
-        localGame.die = 0;
-        if (won) {
+        if (printPlayedMove(game, move)) {
             return true;
         }
-        game.currentSide = -game.currentSide;
     }
 }
 
@@ -131,11 +119,11 @@ bool parseSeed(const std::string& text, std::uint32_t& seedValue) {
     return result.ec == std::errc{} && result.ptr == end;
 }
 
-// Set up a new local game.
-// Prompt on stdout and read the player's side and opening from stdin. Shuffle
-// the computer's opening with randomEngine and print the board to stdout.
+// Set up a new local game through the terminal.
+// Prompt on stdout, read the player's side and opening from stdin, then print
+// the opening board and sides to stdout. Use a copy of randomEngine for setup.
 // Return the new game, or std::nullopt if a read fails during setup.
-std::optional<LocalGame> startNewGame(std::mt19937& randomEngine) {
+std::optional<LocalGame> startNewGame(const std::mt19937& randomEngine) {
     const auto chosenSide = readPlayerSide();
     if (!chosenSide) {
         return std::nullopt;
@@ -147,17 +135,7 @@ std::optional<LocalGame> startNewGame(std::mt19937& randomEngine) {
         return std::nullopt;
     }
 
-    // Fill the computer's opening with 1 through 6 before shuffling it.
-    OpeningOrder computerOpening;
-    std::iota(computerOpening.begin(), computerOpening.end(), 1);
-    std::shuffle(computerOpening.begin(), computerOpening.end(), randomEngine);
-
-    // Put the arrangements in red and blue order for createGame.
-    const OpeningOrder& redOpening =
-        playerSide == RED ? playerOpening : computerOpening;
-    const OpeningOrder& blueOpening =
-        playerSide == BLUE ? playerOpening : computerOpening;
-    LocalGame localGame{createGame(playerSide, redOpening, blueOpening), 0, {}, randomEngine};
+    LocalGame localGame = createLocalGame(playerSide, playerOpening, randomEngine);
     const GameState& game = localGame.state;
     std::cout << "\nOpening board\n";
     printBoard(game);

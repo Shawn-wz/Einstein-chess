@@ -2,27 +2,9 @@
 
 #include <filesystem>
 #include <optional>
-#include <random>
 #include <vector>
 
-#include "game.h"
-
-// Record one move and the position just before it. Only player moves need an
-// engine checkpoint because undo always returns to a player turn.
-struct TurnRecord {
-    GameState before;
-    Move move;
-    int die;
-    std::optional<std::mt19937> randomEngine;
-};
-
-// Store the current position, pending roll, and history of a local game.
-struct LocalGame {
-    GameState state;
-    int die = 0; // Zero means the current turn has not rolled yet.
-    std::vector<TurnRecord> history;
-    std::mt19937 randomEngine;
-};
+#include "local_game.h"
 
 // Describe a numbered save file. Missing fields mean the time or game could not be read.
 struct SaveInfo {
