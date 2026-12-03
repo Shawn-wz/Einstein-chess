@@ -4,7 +4,7 @@
 #include "save.h"
 
 enum class GuiSaveAction { Load, Overwrite, Delete };
-enum class SaveScreenResult { Stay, Back, Loaded, ViewResult };
+enum class SaveScreenResult { Stay, Back, Loaded, ViewResult, Replay };
 
 // Keep the visible save page, selected slot, and its loaded preview.
 struct SaveScreen {
@@ -24,6 +24,7 @@ void openSaveScreen(SaveScreen& screen, std::optional<int> preferredNumber = std
 // Read or write files under save/ for the chosen action. On an unfinished load,
 // replace game and sourceNumber and return Loaded. On a finished load, keep the
 // active game and return ViewResult with the loaded game in screen.preview.
+// Return Replay with the selected file in screen.preview and keep the active game.
 // Clear sourceNumber if its file is deleted. Return Back for Back, or Stay otherwise.
 SaveScreenResult clickSaveScreen(SaveScreen& screen, Vector2 mouse,
                                  std::optional<LocalGame>& game,

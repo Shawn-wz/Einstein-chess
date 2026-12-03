@@ -11,11 +11,12 @@ constexpr int PREVIEW_LEFT = 345;
 constexpr BoardLayout PREVIEW_BOARD{PREVIEW_LEFT, 107, 52};
 constexpr Rectangle PREVIOUS{48, 392, 88, 32};
 constexpr Rectangle NEXT{200, 392, 88, 32};
-constexpr Rectangle SAVE_NEW{48, 488, 120, 44};
-constexpr Rectangle OVERWRITE{180, 488, 120, 44};
-constexpr Rectangle DELETE_SAVE{312, 488, 120, 44};
-constexpr Rectangle LOAD{444, 488, 120, 44};
-constexpr Rectangle BACK{576, 488, 120, 44};
+constexpr Rectangle SAVE_NEW{48, 488, 102, 44};
+constexpr Rectangle OVERWRITE{157, 488, 107, 44};
+constexpr Rectangle DELETE_SAVE{271, 488, 89, 44};
+constexpr Rectangle LOAD{367, 488, 119, 44};
+constexpr Rectangle REPLAY{493, 488, 96, 44};
+constexpr Rectangle BACK{596, 488, 100, 44};
 constexpr Color ROW_COLOR{231, 221, 203, 255};
 constexpr Color SELECTED_ROW{164, 201, 177, 255};
 
@@ -51,6 +52,19 @@ const char* confirmPrompt(GuiSaveAction action, int number, bool finished) {
     return "";
 }
 
+// Read the selected file from save/ for loading or replay.
+// Return the game, or std::nullopt after refreshing the list and reporting failure.
+std::optional<LocalGame> readSelectedSave(SaveScreen& screen) {
+    const int number = *screen.number;
+    // Read again so a file removed or damaged after preview cannot be opened.
+    auto loaded = loadGame(number);
+    if (!loaded) {
+        openSaveScreen(screen, number);
+        screen.message = "Could not load this save.";
+    }
+    return loaded;
+}
+
 // Apply the selected and confirmed action using save/.
 // Refresh the list after a write or failure. Return Loaded after replacing game,
 // ViewResult for a finished save in screen.preview, or Stay after other actions.
@@ -61,11 +75,8 @@ SaveScreenResult confirmAction(SaveScreen& screen, std::optional<LocalGame>& gam
     screen.confirmation.reset();
 
     if (action == GuiSaveAction::Load) {
-        // Read again so a file removed or damaged after preview cannot replace the active game.
-        auto loaded = loadGame(number);
+        auto loaded = readSelectedSave(screen);
         if (!loaded) {
-            openSaveScreen(screen, number);
-            screen.message = "Could not load this save.";
             return SaveScreenResult::Stay;
         }
         if (hasWon(loaded->state)) {
@@ -174,6 +185,11 @@ SaveScreenResult clickSaveScreen(SaveScreen& screen, Vector2 mouse,
         screen.confirmation = GuiSaveAction::Delete;
     } else if (screen.preview && CheckCollisionPointRec(mouse, LOAD)) {
         screen.confirmation = GuiSaveAction::Load;
+    } else if (screen.preview && CheckCollisionPointRec(mouse, REPLAY)) {
+        if (auto loaded = readSelectedSave(screen)) {
+            screen.preview = std::move(loaded);
+            return SaveScreenResult::Replay;
+        }
     } else {
         const std::size_t start = screen.page * SAVES_PER_PAGE;
         const std::size_t end = std::min(start + SAVES_PER_PAGE, screen.entries.size());
@@ -227,6 +243,7 @@ void drawSaveScreen(const SaveScreen& screen, bool hasGame, std::optional<int> s
         drawButton(OVERWRITE, "Overwrite", hasGame && screen.number.has_value());
         drawButton(DELETE_SAVE, "Delete", screen.number.has_value());
         drawButton(LOAD, finished ? "View result" : "Load", screen.preview.has_value());
+        drawButton(REPLAY, "Replay", screen.preview.has_value());
         drawButton(BACK, "Back");
     }
 }

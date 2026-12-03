@@ -10,6 +10,7 @@ constexpr Color DARK_CELL{215, 200, 176, 255};
 constexpr Color ELIGIBLE{93, 116, 87, 255};
 constexpr Color SELECTED{34, 82, 70, 255};
 constexpr Color TARGET{164, 201, 177, 255};
+constexpr Color MOVE_MARK{162, 99, 6, 255};
 constexpr Color DISABLED_BUTTON{225, 221, 212, 255};
 
 } // namespace
@@ -47,9 +48,9 @@ void drawButton(Rectangle bounds, const char* label, bool enabled, Color color) 
 
 // Draw the board, pieces, and highlights from the current legal moves.
 // Outline eligible pieces and fill the selected piece's legal target cells.
-// Opening setup uses an empty move list and can still show a selection.
+// Draw an additional outline around each endpoint of a hint or replayed move.
 void drawBoard(BoardLayout layout, const Board& board, const std::optional<Position>& selected,
-               const std::vector<Move>& moves) {
+               const std::vector<Move>& moves, const std::optional<Move>& markedMove) {
     const int boardPixels = BOARD_SIZE * layout.cellSize;
     const int labelSize = layout.cellSize / 5 + 2;
     drawCenteredText("y\\x", layout.left - 24, layout.top - 18, labelSize, MUTED);
@@ -90,6 +91,12 @@ void drawBoard(BoardLayout layout, const Board& board, const std::optional<Posit
                                   static_cast<float>(y + 3), static_cast<float>(layout.cellSize - 6),
                                   static_cast<float>(layout.cellSize - 6)};
                 DrawRectangleLinesEx(outline, 3, chosen ? SELECTED : ELIGIBLE);
+            }
+            if (markedMove && (sameSquare(markedMove->from, square) || sameSquare(markedMove->to, square))) {
+                Rectangle outline{static_cast<float>(x + 8), static_cast<float>(y + 8),
+                                  static_cast<float>(layout.cellSize - 16),
+                                  static_cast<float>(layout.cellSize - 16)};
+                DrawRectangleLinesEx(outline, 3, MOVE_MARK);
             }
         }
     }

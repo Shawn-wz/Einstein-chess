@@ -40,7 +40,8 @@ void drawButton(Rectangle bounds, const char* label, bool enabled = true,
 
 // Draw the board and pieces at the given layout in the window.
 // Outline eligible pieces from moves and fill the selected piece's legal targets.
-// An empty selection and move list draw the plain board used in save previews.
+// Outline both endpoints of markedMove when showing a hint or replay step.
 void drawBoard(BoardLayout layout, const Board& board,
                const std::optional<Position>& selected = std::nullopt,
-               const std::vector<Move>& moves = {});
+               const std::vector<Move>& moves = {},
+               const std::optional<Move>& markedMove = std::nullopt);
