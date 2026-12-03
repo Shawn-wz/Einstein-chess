@@ -22,7 +22,8 @@ bool parseNumber(const std::string& line, int& number) {
 }
 
 // Read a turn command from stdin, retrying invalid input with the same prompt.
-// Accept Enter when there are no numbered choices and return Menu on EOF.
+// Accept Enter for rolling and a hint request when there are numbered choices.
+// Return Menu on EOF.
 TurnInput readTurnInput(const std::string& prompt, int moveCount = 0) {
     std::cout << prompt;
     std::string line;
@@ -32,6 +33,10 @@ TurnInput readTurnInput(const std::string& prompt, int moveCount = 0) {
         }
         if (line == "u" || line == "U") {
             return {TurnAction::Undo};
+        }
+        if (moveCount > 0 && (line == "h" || line == "H" ||
+                              line == "hint" || line == "HINT")) {
+            return {TurnAction::Hint};
         }
         if (moveCount == 0 && line.empty()) {
             return {TurnAction::Confirm};
@@ -206,17 +211,33 @@ void printMoveChoices(const GameState& game, const std::vector<Move>& moves) {
     }
 }
 
+// Display the suggestion's number, piece, and move on stdout.
+// Find the hint in moves to display its one-based number.
+void printMoveHint(const GameState& game, const std::vector<Move>& moves, const Move& hint) {
+    const auto choice = std::find_if(moves.begin(), moves.end(), [&hint](const Move& move) {
+        return move.from.row == hint.from.row && move.from.col == hint.from.col &&
+               move.to.row == hint.to.row && move.to.col == hint.to.col;
+    });
+    const auto moveNumber = choice - moves.begin() + 1;
+    const int piece = game.board[hint.from.row][hint.from.col];
+    std::cout << "Suggested move: " << moveNumber << ". "
+              << (piece > 0 ? 'R' : 'B') << std::abs(piece) << ' ';
+    printMove(hint);
+    std::cout << '\n';
+}
+
 // Ask the player to roll, undo, or return to the menu.
 // Return Confirm for Enter, Undo for U/u, or Menu for M/m or EOF.
 TurnAction readRollCommand() {
     return readTurnInput("\nPress Enter to roll, U to undo, or M for the main menu: ").action;
 }
 
-// Read the player's move selection or a command to undo or return to the menu.
+// Read the player's move selection or a command for a hint, undo, or the menu.
 // Set the one-based move number only when the player selects a legal choice.
 TurnInput readMoveCommand(int moveCount) {
     return readTurnInput("Choose a move (1-" + std::to_string(moveCount) +
-                         "), U to undo, or M for the main menu: ", moveCount);
+                         "), H or hint for a suggestion, U to undo, or M for the main menu: ",
+                         moveCount);
 }
 
 // Read a command at the final board, retrying invalid input.

@@ -54,8 +54,9 @@ bool playMove(GameState& game, const Move& move) {
 
 // Run the turns of a local game.
 // Read commands from stdin, record each move, and display play on stdout.
+// Advance hintEngine when choosing a new suggestion.
 // Return true at a win, or false when play is paused.
-bool playGame(LocalGame& localGame) {
+bool playGame(LocalGame& localGame, std::mt19937& hintEngine) {
     GameState& game = localGame.state;
     std::mt19937& randomEngine = localGame.randomEngine;
     std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
@@ -87,7 +88,15 @@ bool playGame(LocalGame& localGame) {
         std::optional<std::mt19937> checkpoint;
         if (playerTurn) {
             printMoveChoices(game, moves);
-            const TurnInput input = readMoveCommand(static_cast<int>(moves.size()));
+            const int moveCount = static_cast<int>(moves.size());
+            TurnInput input = readMoveCommand(moveCount);
+            if (input.action == TurnAction::Hint) {
+                const Move hint = chooseRandomMove(moves, hintEngine);
+                do {
+                    printMoveHint(game, moves, hint);
+                    input = readMoveCommand(moveCount);
+                } while (input.action == TurnAction::Hint);
+            }
             if (input.action == TurnAction::Menu) {
                 return false;
             }
@@ -187,10 +196,12 @@ void saveCurrentGame(const LocalGame& game, std::optional<int> loadedSaveNumber)
 }
 
 // Run or resume a game, keeping its final board available for terminal actions.
+// Use hintEngine for suggestions during play.
 // Saving and replaying return to the finish menu. Undo resumes play if successful.
-void playCurrentGame(LocalGame& game, std::optional<int> loadedSaveNumber) {
+void playCurrentGame(LocalGame& game, std::optional<int> loadedSaveNumber,
+                     std::mt19937& hintEngine) {
     while (true) {
-        if (!hasWon(game.state) && !playGame(game)) {
+        if (!hasWon(game.state) && !playGame(game, hintEngine)) {
             return;
         }
 
@@ -215,19 +226,36 @@ void playCurrentGame(LocalGame& game, std::optional<int> loadedSaveNumber) {
 // after Exit or a failed stdin read. For invalid arguments, print usage to
 // stderr and return 1.
 int main(int argc, char* argv[]) {
-    // Use a supplied seed for repeatable runs or obtain one from random_device.
-    std::uint32_t seedValue;
-    if (argc == 1) {
-        std::random_device seed;
-        seedValue = seed();
-    } else if (argc != 3 || std::string(argv[1]) != "--seed" ||
-               !parseSeed(argv[2], seedValue)) {
-        std::cerr << "Usage: Einstein-chess.exe [--seed <0-4294967295>]\n";
+    // Read each seed option at most once, in either order.
+    std::optional<std::uint32_t> gameSeed;
+    std::optional<std::uint32_t> hintSeed;
+    int arg = 1;
+    for (; arg + 1 < argc; arg += 2) {
+        const std::string option = argv[arg];
+        std::uint32_t value;
+        if (!parseSeed(argv[arg + 1], value)) {
+            break;
+        }
+        if (option == "--seed" && !gameSeed) {
+            gameSeed = value;
+        } else if (option == "--hint-seed" && !hintSeed) {
+            hintSeed = value;
+        } else {
+            break;
+        }
+    }
+    if (arg != argc) {
+        std::cerr << "Usage: Einstein-chess.exe [--seed <0-4294967295>] "
+                     "[--hint-seed <0-4294967295>]\n";
         return 1;
     }
 
-    // Carry the engine between games. The active game keeps its own state for saving.
-    std::mt19937 randomEngine(seedValue);
+    if (!gameSeed) {
+        gameSeed = std::random_device{}();
+    }
+    // Share the default seed while keeping the engines' states separate.
+    std::mt19937 randomEngine(*gameSeed);
+    std::mt19937 hintEngine(hintSeed.value_or(*gameSeed));
     std::optional<LocalGame> currentGame;
     std::optional<int> loadedSaveNumber;
     while (std::cin) {
@@ -305,7 +333,7 @@ int main(int argc, char* argv[]) {
         }
 
         // Keep paused games available and clear finished games.
-        playCurrentGame(*currentGame, loadedSaveNumber);
+        playCurrentGame(*currentGame, loadedSaveNumber, hintEngine);
         randomEngine = currentGame->randomEngine;
         if (hasWon(currentGame->state)) {
             currentGame.reset();

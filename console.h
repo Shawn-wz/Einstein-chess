@@ -15,13 +15,17 @@ void printMove(const Move& move);
 // Display eligible pieces and numbered moves on stdout.
 void printMoveChoices(const GameState& game, const std::vector<Move>& moves);
 
+// Display the suggested move's one-based number, piece, and coordinates on stdout.
+// Use a hint selected from moves.
+void printMoveHint(const GameState& game, const std::vector<Move>& moves, const Move& hint);
+
 // Ask the player to choose a side. Return RED or BLUE, or an empty result on input failure.
 std::optional<int> readPlayerSide();
 
 // Read the opening arrangement from stdin. Return true if opening was filled successfully.
 bool readOpeningOrder(int side, OpeningOrder& opening);
 
-enum class TurnAction { Confirm, Move, Undo, Menu };
+enum class TurnAction { Confirm, Move, Hint, Undo, Menu };
 
 struct TurnInput {
     TurnAction action;
@@ -31,7 +35,7 @@ struct TurnInput {
 // Ask the player to roll, undo, or return to the menu.
 TurnAction readRollCommand();
 
-// Ask the player to choose a numbered move, undo, or return to the menu.
+// Ask the player to choose a numbered move, request a hint, undo, or return to the menu.
 TurnInput readMoveCommand(int moveCount);
 
 enum class FinishAction { Save, Replay, Undo, Menu };
