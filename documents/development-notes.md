@@ -196,6 +196,56 @@ $python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
 .\build\Einstein-match.exe "policy=models/supervised-baseline.txt" search3 250 63501
 ```
 
+### 生成分组续弈数据
+
+在项目根目录执行以下命令，把 `$train` 指向 6.3.2 v2 的训练集。续弈工具的权重参数读取文本。换用新检查点时，先用 `training/export-policy.py` 导出文本，再为该权重指定对应的版本名。
+
+```powershell
+$python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
+$train = '.\build\6.3.2-pilot-v2\einstein-6.3.2-pilot-v2-train.jsonl'
+.\build.ps1 -Rollout
+& $python -B .\training\select-rollout-positions.py $train .\build\6.4\positions.txt --groups 48 --seed 6401
+.\build\Einstein-rollout.exe .\build\6.4\positions.txt .\models\supervised-baseline.txt supervised-baseline .\build\6.4\rollouts.jsonl 6402
+```
+
+- Python 按 `game_id` 收集各局样本，沿用源文件内的走棋顺序。用从零开始的步号 `ply` 计算 `3 * ply // 局长`，近似划分三个对局阶段，再按行动方和阶段均衡抽样。同一条样本只抽一次。中间文本每行依次写原对局 ID、行动方、已知骰点和按行展开的 25 个棋盘值。
+- 分组续弈默认每组 8 次，对手为 `search3`。可在续弈种子后追加组大小和对手，例如 `16 greedy`。每次重新复制初始棋盘，首步和训练方后续走法均从冻结策略的合法动作 softmax 中采样。首步使用输入骰点，之后每手重新掷骰。骰子和策略采样分别使用自己的种子。
+- 输出每行是一组，含 `group_id`、原 `game_id`、`board`、`side`、`die`、`legal_actions`、`opponent` 和 `policy_version`。`rollouts` 内记录每次的起始 `action`、其自然对数概率 `old_log_prob`、胜方 `winner`、起始行动方视角的 `reward`、总步数 `plies`、`dice_seed` 和 `move_seed`。红方用 `1`，蓝方用 `-1`。单一合法动作的局面也会导出，其 `old_log_prob` 为 `0`。
+- 固定输入顺序、权重、对手、组大小和种子，在同一次编译的程序上可复现整份输出。命令会覆盖同名的中间文本和输出 JSONL。
+
+### 使用策略快照对手
+
+在 `Einstein-rollout` 的组大小后传入 `snapshots <百分比> <池文件>`。每组以该百分比的概率从池内等概率抽取一个快照，其余组使用 `search3`。抽中的对手贯穿组内所有续弈，走棋时复用 `choosePolicyMove`，从合法走法中选最高分。对手抽样和每条续弈的骰子、走法种子分别生成，因此可以用相同种子与固定 `search3` 做配对对照。
+
+池文件每行写一个唯一名称和一份 C++ 文本权重路径，用空格分隔。相对路径以池文件所在目录为准。名称可用字母、数字、点、下划线和连字符。由调用方在轮次开始前决定保留哪些旧快照，并把已导出的新权重加入下一轮的池文件。
+
+```text
+supervised-baseline ../../models/supervised-baseline.txt
+round-01 round-01/policy.txt
+```
+
+例如，上面的 `pool.txt` 放在 `build/6.4/` 时，可以这样生成下一批数据。
+
+```powershell
+.\build\Einstein-rollout.exe .\build\6.4\positions.txt .\build\6.4\round-01\policy.txt round-01 .\build\6.4\rollouts-mixed.jsonl 64412 8 snapshots 50 .\build\6.4\pool.txt
+```
+
+JSONL 的 `opponent` 字段记录实选的 `search3` 或 `snapshot:<名称>`，`policy_version` 仍记录负责采样的训练方策略。同批 JSONL 可以包含不同对手，直接传给 `train-grpo.py` 更新。
+
+### 使用一批续弈数据更新 GRPO
+
+将上一节生成的 JSONL 和采样时使用的 PyTorch 检查点一起传给更新脚本。
+
+```powershell
+& $python -B .\training\train-grpo.py .\build\6.4\rollouts.jsonl .\models\supervised-baseline.pt --output .\build\6.4\grpo-round-01.pt
+& $python -B .\training\export-policy.py .\build\6.4\grpo-round-01.pt --output .\build\6.4\grpo-round-01.txt
+```
+
+- 更新前从检查点重算所有已采样首步的概率，报告新旧概率比率与 1 的最大偏差。偏差超过 `0.001` 时中止，避免用错检查点。同一批 JSONL 中的组须使用同一个 `policy_version`。
+- 在每组内按奖励的总体标准差计算优势，标准差加 `1e-8`。全胜、全负或只有一个合法走法的组跳过。其余组中的每条续弈分别参与损失，重复采到同一走法的记录也保留。
+- 每次调用默认做 `2` 次全批量 Adam 更新，学习率为 `1e-4`，裁剪宽度为 `0.2`。分别用 `--steps`、`--learning-rate` 和 `--clip` 调整。同一批的旧对数概率固定。完成后用导出的新权重生成下一批续弈数据。
+- 检查点保留策略参数、Adam 状态、训练配置和统计。下一批用上一批产出的检查点即可继续 Adam 更新。如果整批都被跳过，仍会保存检查点和跳过统计，策略参数和 Adam 状态沿用输入。
+
 ## Git 分支
 
 - `main` 保持可编译、可运行，随时可以用于演示。改注释、修文档和经过验证的小修可以直接提交到 `main`。
