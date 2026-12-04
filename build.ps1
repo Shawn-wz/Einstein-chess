@@ -1,5 +1,5 @@
 # Build the local game or one of the AI tools.
-# Usage: .\build.ps1 [-Match | -Search | -Sample]
+# Usage: .\build.ps1 [-Match | -Search | -Sample | -Rollout]
 #
 # The build runs with a minimal PATH: only the compiler's own bin directory plus
 # the Windows system directories. Other toolchains on PATH (Conda's
@@ -8,33 +8,34 @@
 # before the MSYS2 directory, g++ loads the wrong version and dies with exit
 # code 1 without printing anything.
 
-param([switch]$Match, [switch]$Search, [switch]$Sample)
+param([switch]$Match, [switch]$Search, [switch]$Sample, [switch]$Rollout)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $flags = @('-std=c++17', '-Wall', '-Wextra', '-Wpedantic', '-static')
-if (($Match -and $Search) -or ($Sample -and ($Match -or $Search))) {
-    throw 'Choose at most one of -Match, -Search, and -Sample.'
+$toolCount = [int][bool]$Match + [int][bool]$Search + [int][bool]$Sample + [int][bool]$Rollout
+if ($toolCount -gt 1) {
+    throw 'Choose at most one of -Match, -Search, -Sample, and -Rollout.'
 }
 if ($Match) {
     $program = 'Einstein-match'
     $sources = @('match.cpp', 'game.cpp', 'ai.cpp', 'policy.cpp', 'training/sample.cpp')
-    $flags += '-I.'
 } elseif ($Search) {
     $program = 'Einstein-search'
     $sources = @('tests/search.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
-    $flags += '-I.'
 } elseif ($Sample) {
     $program = 'Einstein-sample'
     $sources = @('training/export_sample.cpp', 'training/sample.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
-    $flags += '-I.'
+} elseif ($Rollout) {
+    $program = 'Einstein-rollout'
+    $sources = @('training/rollout.cpp', 'game.cpp', 'ai.cpp', 'policy.cpp', 'save.cpp')
 } else {
     $program = 'Einstein-chess'
     $sources = @('main.cpp', 'console.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 }
-if ($Match -or $Search -or $Sample) {
+if ($toolCount -gt 0) {
     # Optimize the AI tools for running search and measuring move time.
-    $flags += '-O2'
+    $flags += @('-I.', '-O2')
 }
 $buildDir = Join-Path $root 'build'
 $exe = Join-Path $buildDir "$program.exe"

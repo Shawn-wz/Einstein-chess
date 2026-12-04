@@ -187,6 +187,23 @@ $python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
 .\build\Einstein-match.exe "policy=models/supervised-baseline.txt" search3 250 63501
 ```
 
+### 生成分组续弈数据
+
+在项目根目录执行以下命令，把 `$train` 指向 6.3.2 v2 的训练集。续弈工具的权重参数读取文本。换用新检查点时，先用 `training/export-policy.py` 导出文本，再为该权重指定对应的版本名。
+
+```powershell
+$python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
+$train = '.\build\6.3.2-pilot-v2\einstein-6.3.2-pilot-v2-train.jsonl'
+.\build.ps1 -Rollout
+& $python -B .\training\select-rollout-positions.py $train .\build\6.4\positions.txt --groups 48 --seed 6401
+.\build\Einstein-rollout.exe .\build\6.4\positions.txt .\models\supervised-baseline.txt supervised-baseline .\build\6.4\rollouts.jsonl 6402
+```
+
+- Python 按 `game_id` 收集各局样本，沿用源文件内的走棋顺序。用从零开始的步号 `ply` 计算 `3 * ply // 局长`，近似划分三个对局阶段，再按行动方和阶段均衡抽样。同一条样本只抽一次。中间文本每行依次写原对局 ID、行动方、已知骰点和按行展开的 25 个棋盘值。
+- 分组续弈默认每组 8 次，对手为 `search3`。可在续弈种子后追加组大小和对手，例如 `16 greedy`。每次重新复制初始棋盘，首步和训练方后续走法均从冻结策略的合法动作 softmax 中采样。首步使用输入骰点，之后每手重新掷骰。骰子和策略采样分别使用自己的种子。
+- 输出每行是一组，含 `group_id`、原 `game_id`、`board`、`side`、`die`、`legal_actions`、`opponent` 和 `policy_version`。`rollouts` 内记录每次的起始 `action`、其自然对数概率 `old_log_prob`、胜方 `winner`、起始行动方视角的 `reward`、总步数 `plies`、`dice_seed` 和 `move_seed`。红方用 `1`，蓝方用 `-1`。单一合法动作的局面也会导出，其 `old_log_prob` 为 `0`。
+- 固定输入顺序、权重、对手、组大小和种子，在同一次编译的程序上可复现整份输出。命令会覆盖同名的中间文本和输出 JSONL。
+
 ## Git 分支
 
 - `main` 保持可编译、可运行，随时可以用于演示。改注释、修文档和经过验证的小修可以直接提交到 `main`。
