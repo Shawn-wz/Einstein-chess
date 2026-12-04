@@ -332,3 +332,62 @@ foreach ($seed in 63721, 63722, 63723, 63724) {
     .\build\Einstein-match.exe "policy=$output/policy-mlp-64-32.txt" "policy=$output/policy-mlp-32-32.txt" 250 $seed
 }
 ```
+
+### 小型 CNN 对照实验
+
+CNN 将棋盘编码为己方和对方各 6 张棋子平面。每张 `5 × 5` 平面只在对应棋子所在格置 1。先用两层带 ReLU 的 `3 × 3` 卷积得到 8 通道和 4 通道的棋盘特征，再展平、拼接 6 维骰点，经 `106 → 16 → 18` 的全连接层给动作评分。逐层参数数目为 872、292、1,712、306，合计 3,182，比 3,026 参数的 MLP 多 5.2%。
+
+沿用同一批 18,508 个训练局面、4,566 个验证局面及批次顺序。两组使用 CPU 版 PyTorch `2.15.0`、Adam、学习率 `1e-4`、批大小 32、温度 `1.0` 的 soft 标签和无训练掩码。初始化与数据洗牌各使用种子 `42`，训练 100 轮，共 57,900 次更新。MLP 取前一节的扩充数据训练版。
+
+| 验证指标 | 扩充数据 MLP | CNN |
+| --- | ---: | ---: |
+| 交叉熵 ↓ | 1.113550 | 1.438468 |
+| 最优走法命中 ↑ | 55.12%（2,517/4,566） | 54.10%（2,470/4,566） |
+| 多步可选时命中 ↑ | 53.79%（2,385/4,434） | 52.73%（2,338/4,434） |
+| 平均搜索分损失 ↓ | 3.107278 | 3.760847 |
+| 立即获胜命中 ↑ | 241/250 | 215/250 |
+| 原始非法首选率 ↓ | 3.81%（174/4,566） | 12.90%（589/4,566） |
+
+平均搜索分损失是教师最高分与模型所选走法的教师评分之差。原始非法首选率在筛选前计算，实战始终从合法走法中选步。CNN 的验证交叉熵在第 50、90、100 轮分别为 1.581237、1.467477 和 1.438468。
+
+用两个模型在相同的种子上对打，也分别与同一组固定对手对局。每组用 `63801–63804` 四个新种子，每种子每个阵营各 250 局，七组共 14,000 局。下表按左侧模型统计，每种颜色的分母均为 1,000。
+
+| 左侧模型 | 对手 | 执红胜场 | 执蓝胜场 | 合计胜率 |
+| --- | --- | ---: | ---: | ---: |
+| CNN | 扩充数据 MLP | 513 | 423 | 46.80%（936/2,000） |
+| CNN | 冻结监督基线 | 568 | 493 | 53.05%（1,061/2,000） |
+| 扩充数据 MLP | 冻结监督基线 | 595 | 519 | 55.70%（1,114/2,000） |
+| CNN | `greedy` | 554 | 511 | 53.25%（1,065/2,000） |
+| 扩充数据 MLP | `greedy` | 606 | 562 | 58.40%（1,168/2,000） |
+| CNN | `search3` | 476 | 397 | 43.65%（873/2,000） |
+| 扩充数据 MLP | `search3` | 520 | 437 | 47.85%（957/2,000） |
+
+在 C++ 对局工具中依次重跑两者的直接对局，计时范围从合法走法生成后开始，到选好一步为止。CNN 平均 `12.48 μs/步`（14,632 步），MLP 平均 `1.21 μs/步`（14,696 步），相差约 10.3 倍。
+
+在全部 4,566 个验证局面上，CNN 的 C++ 与 PyTorch 输出最大绝对差为 `1.00e-5`，合法选步逐局面一致。扩充数据 MLP 和冻结监督基线的两端选步也逐局面一致。旧版和新版对局工具运行冻结基线对 `greedy` 的种子 `63501`，各阵营胜场和出手步数一致。重新导出扩充数据 MLP 得到与现有文本权重逐字节相同的文件。
+
+本轮 CNN 的四批直接对局胜率均低于 50%，对三个固定对手的总胜率也均低于扩充数据 MLP。监督学习继续采用扩充数据 MLP。比较使用一个训练种子和从 MLP 沿用的训练配置，结论适用于本轮双层 CNN 和固定更新预算。
+
+在项目根目录运行以下命令可复现，原始训练、对局和计时日志在 `build/6.3.6/cnn/`。
+
+```powershell
+$python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
+$data = 'build/6.3.6'
+$output = "$data/cnn"
+& $python -B training/train-policy.py --architecture cnn `
+    --train "$data/einstein-6.3.6-train.jsonl" `
+    --validation "$data/einstein-6.3.6-validation.jsonl" `
+    --mode soft --temperature 1.0 --batch-size 32 --seed 42 --data-seed 42 `
+    --learning-rate 1e-4 --epochs 100 --output "$output/policy-cnn.pt"
+& $python -B training/export-policy.py "$output/policy-cnn.pt" --output "$output/policy-cnn.txt"
+.\build.ps1 -Match
+$cnn = "policy=$output/policy-cnn.txt"
+$mlp = 'policy=models/supervised-expanded.txt'
+foreach ($seed in 63801, 63802, 63803, 63804) {
+    .\build\Einstein-match.exe $cnn $mlp 250 $seed
+    foreach ($opponent in 'policy=models/supervised-baseline.txt', 'greedy', 'search3') {
+        .\build\Einstein-match.exe $cnn $opponent 250 $seed
+        .\build\Einstein-match.exe $mlp $opponent 250 $seed
+    }
+}
+```

@@ -42,7 +42,7 @@
 | `game.h`、`game.cpp` | 棋盘与走法的数据定义、游戏规则和状态更新 |
 | `ai.h`、`ai.cpp` | 电脑选步策略和局面评分 |
 | `match.cpp` | 电脑策略自动对局和统计 |
-| `policy.h`、`policy.cpp` | 读取策略 MLP 权重、编码局面并选步 |
+| `policy.h`、`policy.cpp` | 读取 MLP 和 CNN 权重、编码局面并选步 |
 | [tests/search.cpp](../tests/search.cpp) | 手工核对单个局面的各候选走法分数 |
 | `training/` | 导出、读取训练样本并训练策略网络 |
 | `models/` | 保存选定的策略检查点与 C++ 推理权重 |
@@ -179,6 +179,14 @@ $python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
 - 导出器从检查点读取 `model_state_dict`，默认把文本权重放在 `build/6.3.4/`，也可以用 `--output` 指定位置。v1 对应 `42 → 第一隐藏层 → 第二隐藏层 → 18` 的 ReLU MLP。文件头记录四层宽度，例如 `einstein-policy-v1 42 64 32 18`。C++ 按文件头读取各层，每个线性层依次存按输出单元排列的权重和一行偏置。
 - 两个策略参数都接受 `policy` 或 `policy=<权重路径>`。前者默认读当前工作目录下的 `build/6.3.4/policy-soft-unmasked.txt`。后者可以为双方指定不同模型，含空格时给整个参数加引号。权重在开赛前读取，换色时模型随策略交换。
 - C++ 运行时可直接用可执行文件和文本权重。已掷出的骰点用于编码和生成合法走法。模型给 18 个动作打分，程序只比较合法动作的分数，同分取编号较小的一步。`--export` 仍为导出的局面附上 `search3` 教师分数。
+
+### 训练和使用策略 CNN
+
+在 `training/train-policy.py` 中指定 `--architecture cnn` 可选用 12 通道棋盘编码。两层 `3 × 3` 卷积保留 `5 × 5` 棋盘尺寸，展平后拼接骰点，再经全连接层输出同样的 18 个动作分数。训练数据、标签、损失函数和验证流程沿用 MLP 的实现。
+
+`training/export-policy.py` 从检查点配置识别 CNN，并写出 `einstein-policy-cnn-v1`。该格式按卷积一、卷积二、全连接隐层、输出层的顺序保存权重。卷积核按 PyTorch 的输出通道、输入通道、核行、核列排列，每层权重后写偏置。
+
+对局工具仍用 `policy=<权重路径>` 载入模型，由 `policy.cpp` 根据文件头选择 MLP 或 CNN。CNN 推理在 C++ 中补零、做卷积并拼接骰点，两种模型都从合法走法中选分数最高的一步。完整训练和对局命令见 [experiment-results.md](experiment-results.md)。
 
 ### 使用监督学习基线
 
