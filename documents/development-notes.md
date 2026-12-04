@@ -45,6 +45,7 @@
 | `policy.h`、`policy.cpp` | 读取策略 MLP 权重、编码局面并选步 |
 | [tests/search.cpp](../tests/search.cpp) | 手工核对单个局面的各候选走法分数 |
 | `training/` | 导出、读取训练样本并训练策略网络 |
+| `models/` | 保存选定的策略检查点与 C++ 推理权重 |
 | `save.h`、`save.cpp` | 本地对局状态、纯文本存盘和读盘 |
 | `build.ps1` | 编译脚本，生成本地游戏或 AI 工具 |
 | `README.md` | 中文项目介绍、编译和运行命令、操作方式 |
@@ -177,6 +178,14 @@ $python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
 - 导出器从检查点读取 `model_state_dict`，默认把文本权重放在 `build/6.3.4/`，也可以用 `--output` 指定位置。v1 对应当前 C++ 实现的 `42 → 32 → 32 → 18` ReLU MLP。文件以 `einstein-policy-v1 42 32 32 18` 开头，每个线性层依次存按输出单元排列的权重和一行偏置。
 - 两个策略参数都接受 `policy` 或 `policy=<权重路径>`。前者默认读当前工作目录下的 `build/6.3.4/policy-soft-unmasked.txt`。后者可以为双方指定不同模型，含空格时给整个参数加引号。权重在开赛前读取，换色时模型随策略交换。
 - C++ 运行时可直接用可执行文件和文本权重。已掷出的骰点用于编码和生成合法走法。模型给 18 个动作打分，程序只比较合法动作的分数，同分取编号较小的一步。`--export` 仍为导出的局面附上 `search3` 教师分数。
+
+### 使用监督学习基线
+
+`models/supervised-baseline.pt` 用于初始化后续 PyTorch 训练，模型参数保存在 `model_state_dict`。`models/supervised-baseline.txt` 是同一模型的 C++ 推理权重，可直接作为自动对局的固定对手。下面的命令复现 6.3.5 的首批对局。
+
+```powershell
+.\build\Einstein-match.exe "policy=models/supervised-baseline.txt" search3 250 63501
+```
 
 ## Git 分支
 
