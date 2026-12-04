@@ -204,6 +204,20 @@ $train = '.\build\6.3.2-pilot-v2\einstein-6.3.2-pilot-v2-train.jsonl'
 - 输出每行是一组，含 `group_id`、原 `game_id`、`board`、`side`、`die`、`legal_actions`、`opponent` 和 `policy_version`。`rollouts` 内记录每次的起始 `action`、其自然对数概率 `old_log_prob`、胜方 `winner`、起始行动方视角的 `reward`、总步数 `plies`、`dice_seed` 和 `move_seed`。红方用 `1`，蓝方用 `-1`。单一合法动作的局面也会导出，其 `old_log_prob` 为 `0`。
 - 固定输入顺序、权重、对手、组大小和种子，在同一次编译的程序上可复现整份输出。命令会覆盖同名的中间文本和输出 JSONL。
 
+### 使用一批续弈数据更新 GRPO
+
+将上一节生成的 JSONL 和采样时使用的 PyTorch 检查点一起传给更新脚本。
+
+```powershell
+& $python -B .\training\train-grpo.py .\build\6.4\rollouts.jsonl .\models\supervised-baseline.pt --output .\build\6.4\grpo-round-01.pt
+& $python -B .\training\export-policy.py .\build\6.4\grpo-round-01.pt --output .\build\6.4\grpo-round-01.txt
+```
+
+- 更新前从检查点重算所有已采样首步的概率，报告新旧概率比率与 1 的最大偏差。偏差超过 `0.001` 时中止，避免用错检查点。同一批 JSONL 中的组须使用同一个 `policy_version`。
+- 在每组内按奖励的总体标准差计算优势，标准差加 `1e-8`。全胜、全负或只有一个合法走法的组跳过。其余组中的每条续弈分别参与损失，重复采到同一走法的记录也保留。
+- 每次调用默认做 `2` 次全批量 Adam 更新，学习率为 `1e-4`，裁剪宽度为 `0.2`。分别用 `--steps`、`--learning-rate` 和 `--clip` 调整。同一批的旧对数概率固定。完成后用导出的新权重生成下一批续弈数据。
+- 检查点保留策略参数、Adam 状态、训练配置和统计。下一批用上一批产出的检查点即可继续 Adam 更新。如果整批都被跳过，仍会保存检查点和跳过统计，策略参数和 Adam 状态沿用输入。
+
 ## Git 分支
 
 - `main` 保持可编译、可运行，随时可以用于演示。改注释、修文档和经过验证的小修可以直接提交到 `main`。

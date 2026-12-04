@@ -3,7 +3,8 @@ from pathlib import Path
 
 import torch
 
-LAYERS = (42, 32, 32, 18)
+from policy_model import LAYERS
+
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parents[1] / "build" / "6.3.4"
 
 

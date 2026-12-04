@@ -6,38 +6,12 @@ import torch
 from torch import Tensor, nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from policy_model import LAYERS, build_policy, encode_position
 from read_sample import ACTION_COUNT, parse_temperature, read_sample
 
-BOARD_SIZE = 5
-PIECE_COUNT = 6
-LAYERS = (42, 32, 32, ACTION_COUNT)
 BUILD_DIR = Path(__file__).resolve().parents[1] / "build"
 DATA_DIR = BUILD_DIR / "6.3.2-pilot-v2"
 DATA_NAME = "einstein-6.3.2-pilot-v2"
-
-
-def encode_position(board: list[list[int]], side: int, die: int) -> list[float]:
-    """Return 42 features for a board and a known die roll.
-
-    Read the signed 5-by-5 board from the moving side's perspective.
-    Encode living pieces in own-then-opponent order and append the die one-hot.
-    """
-    features = [0.0] * LAYERS[0]
-    last = BOARD_SIZE - 1
-    for row, cells in enumerate(board):
-        for col, piece in enumerate(cells):
-            if piece == 0:
-                continue
-            relative_piece = piece * side
-            slot = abs(relative_piece) - 1
-            if relative_piece < 0:
-                slot += PIECE_COUNT
-            # Both sides' pieces must use the same board orientation.
-            oriented_row, oriented_col = (last - row, last - col) if side < 0 else (row, col)
-            start = 3 * slot
-            features[start : start + 3] = [1.0, oriented_row / last, oriented_col / last]
-    features[6 * PIECE_COUNT + die - 1] = 1.0
-    return features
 
 
 def load_data(
@@ -199,11 +173,7 @@ def main() -> None:
     torch.manual_seed(args.seed)
     train_dataloader = load_data(args.train, True, args.mode, args.temperature, args.batch_size)
     val_dataloader = load_data(args.validation, False, args.mode, args.temperature, args.batch_size)
-    inputs, first, second, outputs = LAYERS
-    model = nn.Sequential(
-        nn.Linear(inputs, first), nn.ReLU(), nn.Linear(first, second), nn.ReLU(),
-        nn.Linear(second, outputs),
-    )
+    model = build_policy()
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
 
     mask_name = "masked" if args.mask_training else "unmasked"
