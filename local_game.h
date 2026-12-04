@@ -40,10 +40,15 @@ int rollLocalDie(LocalGame& game);
 // it is the computer's turn, the roll is missing, or the move is illegal.
 bool playPlayerMove(LocalGame& game, const Move& move);
 
+// Choose a move for the local computer or the hint with depth-3 Expectiminimax.
+// Return the first immediate win or highest-scoring move from a nonempty list
+// of legal moves for the current roll.
+Move chooseLocalMove(const GameState& game, const std::vector<Move>& moves);
+
 // Play one computer turn, rolling first if needed.
-// Advance the engine for the choice, record and apply the move, clear the roll,
-// and pass the turn if play continues. Return the move played, or std::nullopt
-// with game unchanged if play is finished or it is the player's turn.
+// Record and apply the move, clear the roll, and pass the turn if play continues.
+// Return the move played, or std::nullopt with game unchanged if play is finished
+// or it is the player's turn.
 std::optional<Move> playComputerTurn(LocalGame& game);
 
 // Restore the latest player turn and discard it and any later moves.

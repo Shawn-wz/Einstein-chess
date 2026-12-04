@@ -9,6 +9,8 @@
 
 namespace {
 
+constexpr int SEARCH_DEPTH = 3;
+
 // Apply a legal move and append its pre-move snapshot to game.history.
 // Update the board and piece positions, clear game.die, and pass the turn if play continues.
 void commitMove(LocalGame& game, const Move& move) {
@@ -74,8 +76,15 @@ bool playPlayerMove(LocalGame& game, const Move& move) {
     return true;
 }
 
+// Choose the move used by the local computer and the hint.
+// Score the nonempty legal list from the moving side's perspective at depth 3.
+Move chooseLocalMove(const GameState& game, const std::vector<Move>& moves) {
+    return chooseSearchMove(scoreSearchMoves(game, moves, SEARCH_DEPTH));
+}
+
 // Roll if needed, choose a move, and finish the computer's turn.
-// Advance game.randomEngine, update game.state and game.history, and clear game.die.
+// Update game.state and game.history and clear game.die. Advance the engine only
+// when rolling.
 // Return the move played, or std::nullopt with game unchanged if play is finished
 // or it is the player's turn.
 std::optional<Move> playComputerTurn(LocalGame& game) {
@@ -83,7 +92,7 @@ std::optional<Move> playComputerTurn(LocalGame& game) {
         return std::nullopt;
     }
     const auto moves = getLegalMoves(game.state, game.die);
-    const Move move = chooseRandomMove(moves, game.randomEngine);
+    const Move move = chooseLocalMove(game.state, moves);
     commitMove(game, move);
     return move;
 }

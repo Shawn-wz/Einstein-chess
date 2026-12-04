@@ -8,7 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "ai.h"
 #include "console.h"
 #include "game.h"
 #include "local_game.h"
@@ -43,10 +42,10 @@ bool printPlayedMove(const GameState& game, const Move& move) {
 
 // Run an unfinished local game through the terminal.
 // Read turn commands from stdin and print rolls, moves, and boards to stdout.
-// Update the board, roll, history, and game engine as play advances. Advance
-// hintEngine for each new suggestion. Return true at a win, or false on leaving
-// play, reaching EOF, or failing to apply a move.
-bool playGame(LocalGame& localGame, std::mt19937& hintEngine) {
+// Update the board, roll, history, and game engine as play advances.
+// Return true at a win, or false on leaving play, reaching EOF, or failing
+// to apply a move.
+bool playGame(LocalGame& localGame) {
     const GameState& game = localGame.state;
     while (true) {
         const bool playerTurn = game.currentSide == game.playerSide;
@@ -79,7 +78,7 @@ bool playGame(LocalGame& localGame, std::mt19937& hintEngine) {
             TurnInput input = readMoveCommand(moveCount);
             if (input.action == TurnAction::Hint) {
                 // Repeat the same suggestion until the player chooses another action.
-                const Move hint = chooseRandomMove(moves, hintEngine);
+                const Move hint = chooseLocalMove(game, moves);
                 do {
                     printMoveHint(game, moves, hint);
                     input = readMoveCommand(moveCount);
@@ -174,12 +173,10 @@ void saveCurrentGame(const LocalGame& game, std::optional<int> loadedSaveNumber)
 }
 
 // Run or resume a game, keeping its final board available for terminal actions.
-// Use hintEngine for suggestions during play.
 // Saving and replaying return to the finish menu. Undo resumes play if successful.
-void playCurrentGame(LocalGame& game, std::optional<int> loadedSaveNumber,
-                     std::mt19937& hintEngine) {
+void playCurrentGame(LocalGame& game, std::optional<int> loadedSaveNumber) {
     while (true) {
-        if (!hasWon(game.state) && !playGame(game, hintEngine)) {
+        if (!hasWon(game.state) && !playGame(game)) {
             return;
         }
 
@@ -206,7 +203,7 @@ void playCurrentGame(LocalGame& game, std::optional<int> loadedSaveNumber,
 int main(int argc, char* argv[]) {
     // Read each seed option at most once, in either order.
     std::optional<std::uint32_t> gameSeed;
-    std::optional<std::uint32_t> hintSeed;
+    bool hasHintSeed = false;
     int arg = 1;
     for (; arg + 1 < argc; arg += 2) {
         const std::string option = argv[arg];
@@ -216,8 +213,9 @@ int main(int argc, char* argv[]) {
         }
         if (option == "--seed" && !gameSeed) {
             gameSeed = value;
-        } else if (option == "--hint-seed" && !hintSeed) {
-            hintSeed = value;
+        } else if (option == "--hint-seed" && !hasHintSeed) {
+            // Accept older invocations even though search hints are deterministic.
+            hasHintSeed = true;
         } else {
             break;
         }
@@ -231,9 +229,7 @@ int main(int argc, char* argv[]) {
     if (!gameSeed) {
         gameSeed = std::random_device{}();
     }
-    // Share the default seed while keeping the engines' states separate.
     std::mt19937 randomEngine(*gameSeed);
-    std::mt19937 hintEngine(hintSeed.value_or(*gameSeed));
     std::optional<LocalGame> currentGame;
     std::optional<int> loadedSaveNumber;
     while (std::cin) {
@@ -311,7 +307,7 @@ int main(int argc, char* argv[]) {
         }
 
         // Keep paused games available and clear finished games.
-        playCurrentGame(*currentGame, loadedSaveNumber, hintEngine);
+        playCurrentGame(*currentGame, loadedSaveNumber);
         randomEngine = currentGame->randomEngine;
         if (hasWon(currentGame->state)) {
             currentGame.reset();

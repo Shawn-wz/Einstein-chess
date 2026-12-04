@@ -1,7 +1,6 @@
 #include "gui_board.h"
 #include "gui_replay.h"
 #include "gui_saves.h"
-#include "ai.h"
 #include "local_game.h"
 
 #include <algorithm>
@@ -48,7 +47,6 @@ struct GuiState {
     std::optional<Position> selected;
     std::optional<Move> hint;
     std::mt19937::result_type initialSeed = std::random_device{}();
-    std::mt19937 hintEngine{initialSeed};
     double computerTurnAt = 0.0;
     bool quit = false;
 };
@@ -159,7 +157,7 @@ const LocalGame& replayedGame(const GuiState& gui) {
 }
 
 // Handle a click on the live game page and update the game or open another page.
-// Cache one hint for the current roll, advancing only the separate hint engine.
+// Cache one search hint for the current roll.
 void clickGame(GuiState& gui, Vector2 mouse) {
     LocalGame& game = *gui.game;
     const bool finished = hasWon(game.state);
@@ -180,7 +178,7 @@ void clickGame(GuiState& gui, Vector2 mouse) {
         } else if (CheckCollisionPointRec(mouse, HINT_BUTTON) && !gui.hint) {
             const auto moves = playerMoves(game);
             if (!moves.empty()) {
-                gui.hint = chooseRandomMove(moves, gui.hintEngine);
+                gui.hint = chooseLocalMove(game.state, moves);
             }
         } else if (auto square = squareAt(GAME_BOARD, mouse)) {
             chooseMove(gui, *square);
