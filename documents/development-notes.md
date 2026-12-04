@@ -9,10 +9,11 @@
 - 在一段逻辑有明确职责，或同一条规则确实需要复用时，再提取函数。保持 `main` 的回合流程容易追踪，棋盘更新和合法走法判断集中在游戏规则代码中。
 - 用熟悉的语法表达逻辑。自定义模板、复杂的继承层次和难读的链式调用会增加阅读成本，常规功能优先用普通函数和简单的数据结构实现。
 - 文件名、目录名和代码注释使用英文。README、开发大纲、规则说明等文档的正文使用中文，代码标识符和命令保留原样。
+- 定义 Python 函数时，必须为每个参数和返回值写类型注解。有默认值的参数也要标注。没有返回值时写 `-> None`。
 
 ### 注释
 
-- 每个函数的注释以一句简短的英文开头，概括函数的整体功能。公开函数也在头文件的声明处说明调用约定，方便调用时查阅。
+- 每个 C++ 函数的注释和每个 Python 函数的文档字符串都以一句简短的英文开头，概括函数的整体功能。C++ 的公开函数也在头文件的声明处说明调用约定，方便调用时查阅。
 - 说明返回值的含义，尤其是 `false`、`0` 或 `std::nullopt` 在该函数中表示什么。函数读写终端或文件时，指出读写的内容及来源或去向。函数通过引用参数写入结果或修改状态时，说明会更新哪些数据。必要时写明调用前提。
 - 为每个主要功能块添加必要的英文注释。遇到需要解释的实现，简要说明关键规则或原因，例如续局时怎样沿用已掷出的点数。循环递增等直观操作由代码本身表达。
 
@@ -44,13 +45,18 @@
 | `botzone.cpp` | Botzone 独立入口，读取裁判请求并输出 JSON 应答 |
 | `console.h`、`console.cpp` | 棋盘与走法显示、终端输入校验 |
 | `game.h`、`game.cpp` | 棋盘与走法的数据定义、游戏规则和状态更新 |
-| `ai.h`、`ai.cpp` | 加入独立电脑策略时存放选步逻辑 |
+| `ai.h`、`ai.cpp` | 电脑选步策略和局面评分 |
 | `local_game.h`、`local_game.cpp` | 本地对局状态、创建新局、掷骰、走棋和悔棋 |
-| `save.h`、`save.cpp` | 本地对局的纯文本存盘和读盘 |
-| `build.ps1` | 编译脚本，默认生成 `build/Einstein-chess.exe`，加 `-Gui` 生成 `build/gui/Einstein-chess.exe` |
+| `save.h`、`save.cpp` | 本地对局存档及 AI 工具的局面读取 |
+| `match.cpp` | 电脑策略自动对局和统计 |
+| `policy.h`、`policy.cpp` | 读取 MLP 和 CNN 权重、编码局面并选步 |
+| [tests/search.cpp](../tests/search.cpp) | 手工核对单个局面的各候选走法分数 |
+| `training/` | 导出、读取训练样本并训练策略网络 |
+| `models/` | 保存选定的策略检查点与 C++ 推理权重 |
+| `build.ps1` | 默认编译终端版，可选 `-Gui`、`-Match`、`-Search`、`-Sample` 或 `-Rollout` |
 | `README.md` | 暂时留空，开发说明记在本文档中 |
 | `guideline.md`、`rules.md` | 中文进度大纲和棋局规则，各自按需维护 |
-| `tests/` | 需要保存可重复运行的测试时再建立 |
+| [experiment-results.md](experiment-results.md) | 对局评测设置、复现命令和实验结果 |
 | `build/` | 需要集中存放可执行文件等编译产物时使用 |
 
 ## 本地编译与运行
@@ -166,6 +172,171 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp b
 在项目根目录运行 `.\package-botzone.ps1`，生成 `build/Botzone-submission.cpp`。它包含平台入口、棋规和随机选步，保留平台提供的 `jsoncpp/json.h` 引用。修改源码后重新生成提交文件。
 
 在「我的 Bot」中为 EinStein 创建版本，选择 C++17 并提交 `Botzone-submission.cpp`。编译通过后，在 EinStein 游戏桌中分别测试执红和执蓝。回放时切换到调试模式，核对双方布阵和走子应答。随机选步可能与本地结果不同，验收时检查平台接受的走法是否合法。
+
+### 电脑策略对局
+
+```powershell
+.\build.ps1 -Match
+.\build\Einstein-match.exe greedy random 1000 42
+```
+
+四个参数依次是第一轮的红方策略、蓝方策略、每种红蓝分配的局数、随机种子。策略可选 `random`、`greedy` 和 `search<N>`，如 `search3` 表示固定深度 3。种子范围为 0 到 4294967295。示例中两种策略交换红蓝各打 1000 局，共 2000 局。每对对局使用相同的开局和骰点序列，骰点和随机策略的选步使用各自的随机数引擎。同一程序和参数可以复现对局，计时会随运行环境浮动。
+
+工具分别报告两种红蓝分配的胜场、胜率、选步次数、平均和最大单步耗时。计时从合法走法生成后开始，到策略返回走法时结束。
+
+贪心策略优先选择立即获胜的走法。其余走法按走后局面评分，每枚存活棋子值 `6 + (4 - 距角步数)`，距角步数取行、列距离的较大值，因为棋子可以斜走。局面得分为己方总分减去对方总分，同分时取规则模块先生成的走法。搜索到达深度上限时复用 `evaluatePosition`，终局由 `hasWon` 判断。
+
+### 固定深度 Expectiminimax
+
+深度按走子次数计，当前这手算第 1 步。`scoreSearchMoves` 接收当前骰点下的合法走法，并从当前行动方的视角逐一评分。未来每个骰点下，己方取最大分，对手取最小分，再对六个骰点等权平均。走完即胜优先选取，终局按 `+100` 或 `-100` 计分。在深度上限的非终局节点，沿用贪心的棋子数和距角评分。
+
+独立工具从标准输入读取一个未结束且已掷骰的局面。可以输入 `EinsteinChessReplay1` 存档，工具会重放历史走法得到当前棋盘。手工构造局面时，第一行依次写玩家阵营、当前行动方和骰点，接下来五行写棋盘。下面的样本导出示例给出了这种格式。
+
+```powershell
+.\build.ps1 -Search
+Get-Content .\save\save1.txt | .\build\Einstein-search.exe 2
+```
+
+工具先输出 `best fromX fromY toX toY`，再为每个候选输出一行 `move fromX fromY toX toY score`。坐标从 1 开始。
+
+### 导出单个训练样本
+
+`Einstein-sample.exe` 的两个参数依次为搜索深度和非负整数对局 ID。输入与搜索工具相同，需要给出已掷出的骰点。下面用深度 3 导出对局 `42` 的一条样本，并通过管道交给 Python。`conda run` 加上 `--no-capture-output` 后，Python 可以读取管道输入。
+
+```powershell
+.\build.ps1 -Sample
+$position = @'
+1 1 1
+0 0 0 0 0
+0 0 0 0 0
+0 0 0 0 0
+0 0 0 1 -2
+0 0 0 0 0
+'@
+$sample = $position | .\build\Einstein-sample.exe 3 42
+$sample | conda run --no-capture-output -n einstein-ai python .\training\read_sample.py --temperature 1.0
+$sample | conda run --no-capture-output -n einstein-ai python .\training\read_sample.py --mode hard
+```
+
+C++ 每次输出一行 JSON，包含 `game_id`、`board`、`side`、`die`、`legal_actions`、`action_scores` 和 `immediate_win_actions`。`action_scores` 和 `legal_actions` 按相同顺序排列，`immediate_win_actions` 保存所有走完立即获胜的动作编号。棋盘按行保存原来的带符号棋子编号。动作编号为 `3 × (棋子编号 − 1) + 方向编号`，横、竖、斜依次为 `0`、`1`、`2`，红蓝方向沿用棋规。
+
+Python 读取后补上 `best_actions`，以及长度为 18 的 `legal_mask` 和 `target_policy`。有立即获胜动作时，两种模式都在这些动作间均分概率。其余局面的 `best_actions` 记录与最高搜索分相差至多 `1e-9` 的动作。默认 `--mode soft` 对合法动作分数做 softmax，`--temperature` 默认为 `1.0`，须为有限正数。使用 `--mode hard` 时，标签概率均分给 `best_actions`。上面的示例含有立即获胜的动作，因此两种模式会给出相同标签。
+
+### 从自动对局导出训练样本
+
+```powershell
+.\build.ps1 -Match
+.\build\Einstein-match.exe search3 greedy 3 42 --export .\build\samples.jsonl 100
+```
+
+`--export` 后依次传入 JSONL 路径和首局 ID。示例生成原配色三局（ID 为 100–102）和换色三局（ID 为 103–105）。每对换色对局的 ID 相差 3。合并不同批次时，为每批指定互不重叠的 ID 范围。若输出文件已存在，命令会覆盖它。
+
+每回合在掷骰后、执行走法前导出一条样本，所有合法走法均由深度 3 的 Expectiminimax 打分。执棋方照常使用命令指定的策略，若该策略是 `search3`，就复用其选步时计算的分数。终端继续报告对局统计。额外的样本搜索与文件写入均在选步计时之外。
+
+样本字段与单局面导出相同。可以用现有 Python 脚本查看 soft 或 hard 标签。
+
+```powershell
+Get-Content .\build\samples.jsonl | conda run --no-capture-output -n einstein-ai python .\training\read_sample.py --mode soft
+```
+
+### 训练第一版策略 MLP
+
+在项目根目录运行下列命令。脚本默认读取 `build/6.3.2-pilot-v2/` 中现有的训练集和验证集。将 `$python` 指向 `einstein-ai` 环境中的解释器。如果终端已经激活该环境，可将它设为 `python`。
+
+```powershell
+$python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
+& $python -B .\training\train-policy.py
+& $python -B .\training\train-policy.py --mask-training
+& $python -B .\training\train-policy.py --mode hard
+& $python -B .\training\train-policy.py --mode hard --mask-training
+```
+
+- 输入先统一为当前行动方视角。蓝方行动时把双方棋子位置一起旋转 180°。按己方 1–6 号、对方 1–6 号的顺序，为每枚棋子记录存活位、行除以 4、列除以 4，再接六维骰点 one-hot。被吃掉的棋子对应三个零。
+- 默认用 `soft` 标签、温度 `1.0`、批大小 `32`、Adam 学习率 `0.001`、随机种子 `42`，训练 50 轮。默认在 18 个动作上计算交叉熵，`--mask-training` 将归一化范围缩到合法动作。两种模式在验证时都只从合法动作中选步。
+- 默认把最后一轮模型存为 `build/6.3.3/policy-<mode>-<masked或unmasked>.pt`。检查点保存 `model_state_dict`、模型结构和输入编码、训练设置及验证指标。可用 `--output` 改存放位置，用 `--train` 和 `--validation` 指定其他数据。用 `--help` 查看全部参数。
+
+### 在 C++ 对局工具中使用策略 MLP
+
+在项目根目录导出权重并重新编译。下面的 `$python` 沿用训练部分的解释器。
+
+```powershell
+& $python -B .\training\export-policy.py .\build\6.3.3\policy-soft-unmasked.pt
+& $python -B .\training\export-policy.py .\build\6.3.3\policy-soft-masked.pt
+.\build.ps1 -Match
+.\build\Einstein-match.exe policy greedy 5 63401
+.\build\Einstein-match.exe "policy=build/6.3.4/policy-soft-masked.txt" policy 5 63401
+```
+
+- 训练时可用 `--hidden-sizes FIRST SECOND` 指定两个隐藏层的宽度，默认均为 32。比较不同宽度时，用相同的 `--data-seed` 单独固定批次的洗牌顺序，`--seed` 固定模型初始化所用的随机种子。
+- 导出器从检查点读取 `model_state_dict`，默认把文本权重放在 `build/6.3.4/`，也可以用 `--output` 指定位置。v1 对应 `42 → 第一隐藏层 → 第二隐藏层 → 18` 的 ReLU MLP。文件头记录四层宽度，例如 `einstein-policy-v1 42 64 32 18`。C++ 按文件头读取各层，每个线性层依次存按输出单元排列的权重和一行偏置。
+- 两个策略参数都接受 `policy` 或 `policy=<权重路径>`。前者默认读当前工作目录下的 `build/6.3.4/policy-soft-unmasked.txt`。后者可以为双方指定不同模型，含空格时给整个参数加引号。权重在开赛前读取，换色时模型随策略交换。
+- C++ 运行时可直接用可执行文件和文本权重。已掷出的骰点用于编码和生成合法走法。模型给 18 个动作打分，程序只比较合法动作的分数，同分取编号较小的一步。`--export` 仍为导出的局面附上 `search3` 教师分数。
+
+### 训练和使用策略 CNN
+
+在 `training/train-policy.py` 中指定 `--architecture cnn` 可选用 12 通道棋盘编码。两层 `3 × 3` 卷积保留 `5 × 5` 棋盘尺寸，展平后拼接骰点，再经全连接层输出同样的 18 个动作分数。训练数据、标签、损失函数和验证流程沿用 MLP 的实现。
+
+`training/export-policy.py` 从检查点配置识别 CNN，并写出 `einstein-policy-cnn-v1`。该格式按卷积一、卷积二、全连接隐层、输出层的顺序保存权重。卷积核按 PyTorch 的输出通道、输入通道、核行、核列排列，每层权重后写偏置。
+
+对局工具仍用 `policy=<权重路径>` 载入模型，由 `policy.cpp` 根据文件头选择 MLP 或 CNN。CNN 推理在 C++ 中补零、做卷积并拼接骰点，两种模型都从合法走法中选分数最高的一步。完整训练和对局命令见 [experiment-results.md](experiment-results.md)。
+
+### 使用监督学习基线
+
+`models/supervised-baseline.pt` 用于初始化后续 PyTorch 训练，模型参数保存在 `model_state_dict`。`models/supervised-baseline.txt` 是同一模型的 C++ 推理权重，可直接作为自动对局的固定对手。下面的命令复现 6.3.5 的首批对局。
+
+```powershell
+.\build\Einstein-match.exe "policy=models/supervised-baseline.txt" search3 250 63501
+```
+
+### 生成分组续弈数据
+
+在项目根目录执行以下命令，把 `$train` 指向 6.3.2 v2 的训练集。续弈工具的权重参数读取文本。换用新检查点时，先用 `training/export-policy.py` 导出文本，再为该权重指定对应的版本名。
+
+```powershell
+$python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
+$train = '.\build\6.3.2-pilot-v2\einstein-6.3.2-pilot-v2-train.jsonl'
+.\build.ps1 -Rollout
+& $python -B .\training\select-rollout-positions.py $train .\build\6.4\positions.txt --groups 48 --seed 6401
+.\build\Einstein-rollout.exe .\build\6.4\positions.txt .\models\supervised-baseline.txt supervised-baseline .\build\6.4\rollouts.jsonl 6402
+```
+
+- Python 按 `game_id` 收集各局样本，沿用源文件内的走棋顺序。用从零开始的步号 `ply` 计算 `3 * ply // 局长`，近似划分三个对局阶段，再按行动方和阶段均衡抽样。同一条样本只抽一次。中间文本每行依次写原对局 ID、行动方、已知骰点和按行展开的 25 个棋盘值。
+- 分组续弈默认每组 8 次，对手为 `search3`。可在续弈种子后追加组大小和对手，例如 `16 greedy`。每次重新复制初始棋盘，首步和训练方后续走法均从冻结策略的合法动作 softmax 中采样。首步使用输入骰点，之后每手重新掷骰。骰子和策略采样分别使用自己的种子。
+- 输出每行是一组，含 `group_id`、原 `game_id`、`board`、`side`、`die`、`legal_actions`、`opponent` 和 `policy_version`。`rollouts` 内记录每次的起始 `action`、其自然对数概率 `old_log_prob`、胜方 `winner`、起始行动方视角的 `reward`、总步数 `plies`、`dice_seed` 和 `move_seed`。红方用 `1`，蓝方用 `-1`。单一合法动作的局面也会导出，其 `old_log_prob` 为 `0`。
+- 固定输入顺序、权重、对手、组大小和种子，在同一次编译的程序上可复现整份输出。命令会覆盖同名的中间文本和输出 JSONL。
+
+### 使用策略快照对手
+
+在 `Einstein-rollout` 的组大小后传入 `snapshots <百分比> <池文件>`。每组以该百分比的概率从池内等概率抽取一个快照，其余组使用 `search3`。抽中的对手贯穿组内所有续弈，走棋时复用 `choosePolicyMove`，从合法走法中选最高分。对手抽样和每条续弈的骰子、走法种子分别生成，因此可以用相同种子与固定 `search3` 做配对对照。
+
+池文件每行写一个唯一名称和一份 C++ 文本权重路径，用空格分隔。相对路径以池文件所在目录为准。名称可用字母、数字、点、下划线和连字符。由调用方在轮次开始前决定保留哪些旧快照，并把已导出的新权重加入下一轮的池文件。
+
+```text
+supervised-baseline ../../models/supervised-baseline.txt
+round-01 round-01/policy.txt
+```
+
+例如，上面的 `pool.txt` 放在 `build/6.4/` 时，可以这样生成下一批数据。
+
+```powershell
+.\build\Einstein-rollout.exe .\build\6.4\positions.txt .\build\6.4\round-01\policy.txt round-01 .\build\6.4\rollouts-mixed.jsonl 64412 8 snapshots 50 .\build\6.4\pool.txt
+```
+
+JSONL 的 `opponent` 字段记录实选的 `search3` 或 `snapshot:<名称>`，`policy_version` 仍记录负责采样的训练方策略。同批 JSONL 可以包含不同对手，直接传给 `train-grpo.py` 更新。
+
+### 使用一批续弈数据更新 GRPO
+
+将上一节生成的 JSONL 和采样时使用的 PyTorch 检查点一起传给更新脚本。
+
+```powershell
+& $python -B .\training\train-grpo.py .\build\6.4\rollouts.jsonl .\models\supervised-baseline.pt --output .\build\6.4\grpo-round-01.pt
+& $python -B .\training\export-policy.py .\build\6.4\grpo-round-01.pt --output .\build\6.4\grpo-round-01.txt
+```
+
+- 更新前从检查点重算所有已采样首步的概率，报告新旧概率比率与 1 的最大偏差。偏差超过 `0.001` 时中止，避免用错检查点。同一批 JSONL 中的组须使用同一个 `policy_version`。
+- 在每组内按奖励的总体标准差计算优势，标准差加 `1e-8`。全胜、全负或只有一个合法走法的组跳过。其余组中的每条续弈分别参与损失，重复采到同一走法的记录也保留。
+- 每次调用默认做 `2` 次全批量 Adam 更新，学习率为 `1e-4`，裁剪宽度为 `0.2`。分别用 `--steps`、`--learning-rate` 和 `--clip` 调整。同一批的旧对数概率固定。完成后用导出的新权重生成下一批续弈数据。
+- 检查点保留策略参数、Adam 状态、训练配置和统计。下一批用上一批产出的检查点即可继续 Adam 更新。如果整批都被跳过，仍会保存检查点和跳过统计，策略参数和 Adam 状态沿用输入。
 
 ## Git 分支
 

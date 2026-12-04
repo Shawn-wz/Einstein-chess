@@ -323,3 +323,28 @@ std::optional<LocalGame> loadGame(int number) {
     }
     return localGame;
 }
+
+// Read a standalone board or the current position of a replay save.
+// Return std::nullopt for invalid input or a finished position.
+std::optional<LocalGame> readPosition(std::istream& input) {
+    LocalGame position{};
+    input >> std::ws;
+    if (input.peek() == SAVE_FORMAT[0]) {
+        if (!readSaveData(input, position)) {
+            return std::nullopt;
+        }
+    } else {
+        if (!(input >> position.state.playerSide >> position.state.currentSide >> position.die) ||
+            !readBoard(input, position.state)) {
+            return std::nullopt;
+        }
+        input >> std::ws;
+        if (!input.eof() || input.bad()) {
+            return std::nullopt;
+        }
+    }
+    if (!canStartFrom(position.state, position.die)) {
+        return std::nullopt;
+    }
+    return position;
+}

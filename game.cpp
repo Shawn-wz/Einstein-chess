@@ -1,6 +1,7 @@
 #include "game.h"
 
 #include <cstddef>
+#include <cstdlib>
 
 namespace {
 
@@ -90,6 +91,17 @@ std::vector<Move> getLegalMoves(const GameState& game, int die) {
         }
     }
     return moves;
+}
+
+// Encode a legal move for the training samples and policy network.
+// Return the color-independent action ID for its piece and direction.
+int getMoveActionId(const GameState& game, const Move& move) {
+    const int piece = std::abs(game.board[move.from.row][move.from.col]);
+    int direction = 0;
+    if (move.from.row != move.to.row) {
+        direction = move.from.col == move.to.col ? 1 : 2;
+    }
+    return (piece - 1) * 3 + direction;
 }
 
 // Execute a move from the legal list.

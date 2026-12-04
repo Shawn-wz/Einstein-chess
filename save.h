@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <iosfwd>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,3 +39,7 @@ std::vector<SaveInfo> listSaves();
 // Load the game saved under the given number.
 // Return std::nullopt for an invalid number or unreadable save.
 std::optional<LocalGame> loadGame(int number);
+
+// Read a standalone position (turn header and board) or a replay save.
+// Return its current position, or std::nullopt for invalid or finished input.
+std::optional<LocalGame> readPosition(std::istream& input);

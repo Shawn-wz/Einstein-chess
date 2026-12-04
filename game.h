@@ -53,6 +53,11 @@ GameState createGame(int playerSide, const OpeningOrder& redOpening,
 // matching piece if it survives, or the closest survivors below and above die.
 std::vector<Move> getLegalMoves(const GameState& game, int die);
 
+// Encode a legal move for the training samples and policy network.
+// Return (piece number - 1) * 3 plus 0 for horizontal, 1 for vertical, or 2
+// for diagonal. Read the piece from the board before applying the move.
+int getMoveActionId(const GameState& game, const Move& move);
+
 // Execute a move from the legal list.
 // Update game.board and game.piecePositions, capturing any piece at the
 // destination. The caller manages the turn.

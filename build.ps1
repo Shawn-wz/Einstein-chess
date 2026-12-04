@@ -1,5 +1,5 @@
-# Build the console or GUI version of Einstein-chess.
-# Usage: in the project root, run .\build.ps1 or .\build.ps1 -Gui
+# Build the console game, GUI game, or an AI tool.
+# Usage: .\build.ps1 [-Gui | -Match | -Search | -Sample | -Rollout]
 #
 # The build runs with a minimal PATH: only the compiler's own bin directory plus
 # the Windows system directories. Other toolchains on PATH (Conda's
@@ -8,20 +8,38 @@
 # before the MSYS2 directory, g++ loads the wrong version and dies with exit
 # code 1 without printing anything.
 
-param([switch]$Gui)
+param([switch]$Gui, [switch]$Match, [switch]$Search, [switch]$Sample, [switch]$Rollout)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$sources = @('main.cpp', 'console.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 $buildDir = Join-Path $root 'build'
+$toolCount = [int][bool]$Match + [int][bool]$Search + [int][bool]$Sample + [int][bool]$Rollout
+if (($toolCount + [int][bool]$Gui) -gt 1) {
+    throw 'Choose at most one of -Gui, -Match, -Search, -Sample, and -Rollout.'
+}
+$program = 'Einstein-chess'
 if ($Gui) {
     $sources = @('gui_main.cpp', 'gui_board.cpp', 'gui_saves.cpp', 'gui_replay.cpp',
                  'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
     $buildDir = Join-Path $buildDir 'gui'
+} elseif ($Match) {
+    $program = 'Einstein-match'
+    $sources = @('match.cpp', 'game.cpp', 'ai.cpp', 'policy.cpp', 'training/sample.cpp')
+} elseif ($Search) {
+    $program = 'Einstein-search'
+    $sources = @('tests/search.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+} elseif ($Sample) {
+    $program = 'Einstein-sample'
+    $sources = @('training/export_sample.cpp', 'training/sample.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+} elseif ($Rollout) {
+    $program = 'Einstein-rollout'
+    $sources = @('training/rollout.cpp', 'game.cpp', 'ai.cpp', 'policy.cpp', 'save.cpp')
+} else {
+    $sources = @('main.cpp', 'console.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 }
 $sources = $sources | ForEach-Object { Join-Path $root $_ }
-$exe = Join-Path $buildDir 'Einstein-chess.exe'
-$temp = Join-Path $buildDir 'Einstein-chess.new.exe'
+$exe = Join-Path $buildDir "$program.exe"
+$temp = Join-Path $buildDir "$program.new.exe"
 
 # 1. Locate g++: PATH first, then the usual MSYS2 install directories, so the
 #    script also works in terminals that do not inherit the MSYS2 PATH entry.
@@ -47,6 +65,10 @@ $minimalPath = "$binDir;$env:SystemRoot\System32;$env:SystemRoot"
 Write-Host "Compiler: $gxx"
 
 $compilerArgs = @('-std=c++17', '-Wall', '-Wextra', '-Wpedantic', '-static')
+if ($toolCount -gt 0) {
+    # Optimize the AI tools for running search and measuring move time.
+    $compilerArgs += @('-I', $root, '-O2')
+}
 if ($Gui) {
     $compilerRoot = Split-Path $binDir -Parent
     if ((Split-Path $compilerRoot -Leaf) -ne 'ucrt64') {
@@ -93,10 +115,10 @@ foreach ($dir in ($env:PATH -split ';')) {
 New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
 
 # 4. Windows locks a running executable. Stop only the build being replaced.
-$running = Get-Process -Name 'Einstein-chess' -ErrorAction SilentlyContinue |
+$running = Get-Process -Name $program -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -eq $exe }
 if ($running) {
-    Write-Host 'Stopping running Einstein-chess.exe ...'
+    Write-Host "Stopping running $program.exe ..."
     $running | Stop-Process -Force
     Start-Sleep -Milliseconds 300
 }
