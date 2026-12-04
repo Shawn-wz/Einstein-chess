@@ -1,5 +1,4 @@
 #include <iostream>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -8,6 +7,8 @@
 #include "jsoncpp/json.h"
 
 namespace {
+
+constexpr int SEARCH_DEPTH = 3;
 
 // Rebuild the game from the judge's current move request.
 // Pass a fresh GameState. Set the bot's side and the side to move, copy the
@@ -112,10 +113,8 @@ int main() {
             return 1;
         }
 
-        // Pick uniformly from the nonempty list of legal moves.
-        std::random_device seed;
-        std::mt19937 randomEngine(seed());
-        const Move move = chooseRandomMove(moves, randomEngine);
+        // Use depth-3 Expectiminimax, counting the current move as the first ply.
+        const Move move = chooseSearchMove(scoreSearchMoves(game, moves, SEARCH_DEPTH));
 
         // Encode zero-based squares with the row in x and the column in y.
         Json::Value output;

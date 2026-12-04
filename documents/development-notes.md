@@ -160,7 +160,7 @@ tar.exe -xf build\botzone-jsoncpp.zip -C build\botzone-jsoncpp
 使用与本地程序相同的 g++ 环境，将 Botzone 入口与棋规、选步模块一起编译，再向它传入一条布阵请求。
 
 ```powershell
-g++ -std=c++17 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp botzone.cpp game.cpp ai.cpp -o build/Botzone.exe
+g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp botzone.cpp game.cpp ai.cpp -o build/Botzone.exe
 '{"requests":[{"phase":"layout","color":0,"region":[[0,0],[0,1],[0,2],[1,0],[1,1],[2,0]]}],"responses":[]}' | .\build\Botzone.exe
 ```
 
@@ -168,9 +168,9 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp b
 
 ### 生成 Botzone 提交源码
 
-在项目根目录运行 `.\package-botzone.ps1`，生成 `build/Botzone-submission.cpp`。它包含平台入口、棋规和随机选步，保留平台提供的 `jsoncpp/json.h` 引用。修改源码后重新生成提交文件。
+在项目根目录运行 `.\package-botzone.ps1`，生成 `build/Botzone-submission.cpp`。它包含平台入口、棋规和 `search3` 选步，保留平台提供的 `jsoncpp/json.h` 引用。修改源码后重新生成提交文件。
 
-在「我的 Bot」中为 EinStein 创建版本，选择 C++17 并提交 `Botzone-submission.cpp`。编译通过后，在 EinStein 游戏桌中分别测试执红和执蓝。回放时切换到调试模式，核对双方布阵和走子应答。随机选步可能与本地结果不同，验收时检查平台接受的走法是否合法。
+在「我的 Bot」中为 EinStein 创建版本，选择 C++17 并提交 `Botzone-submission.cpp`。编译通过后，在 EinStein 游戏桌中分别测试执红和执蓝。回放时切换到调试模式，核对布阵、走法是否合法，以及同一棋盘和骰点下的走法是否与本地 `search3` 一致。
 
 ### 电脑策略对局
 
