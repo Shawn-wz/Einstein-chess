@@ -13,3 +13,7 @@
 void writeTrainingSample(std::ostream& output, std::uint32_t gameId,
                          const GameState& game, int die,
                          const std::vector<ScoredMove>& scores);
+
+// Write one pre-roll board with its moving side and eventual winner to output.
+void writeValueSample(std::ostream& output, std::uint32_t gameId,
+                      const GameState& game, int winner);

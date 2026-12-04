@@ -10,6 +10,27 @@ BOARD_CHANNELS = 2 * PIECE_COUNT
 BOARD_FEATURES = BOARD_CHANNELS * BOARD_SIZE * BOARD_SIZE
 CNN_CHANNELS = (8, 4)
 CNN_LAYERS = (CNN_CHANNELS[-1] * BOARD_SIZE * BOARD_SIZE + PIECE_COUNT, 16, ACTION_COUNT)
+PIECE_COORDINATES = 3 * BOARD_CHANNELS
+
+
+def encode_piece_coordinates(board: list[list[int]], side: int) -> list[float]:
+    """Return presence and normalized coordinates for each numbered piece.
+
+    Use the moving side's orientation and put its pieces first. Captured
+    pieces contribute three zeros.
+    """
+    features = [0.0] * PIECE_COORDINATES
+    last = BOARD_SIZE - 1
+    for row, cells in enumerate(board):
+        for col, piece in enumerate(cells):
+            if piece == 0:
+                continue
+            relative_piece = piece * side
+            slot = abs(relative_piece) - 1 + (PIECE_COUNT if relative_piece < 0 else 0)
+            oriented_row, oriented_col = (last - row, last - col) if side < 0 else (row, col)
+            start = 3 * slot
+            features[start : start + 3] = [1.0, oriented_row / last, oriented_col / last]
+    return features
 
 
 def encode_position(
@@ -21,8 +42,12 @@ def encode_position(
     Encode living pieces in own-then-opponent order and append the die one-hot.
     Use the piece planes PolicyCnn expects when spatial is true.
     """
-    board_features = BOARD_FEATURES if spatial else 3 * BOARD_CHANNELS
-    features = [0.0] * (board_features + PIECE_COUNT)
+    if not spatial:
+        features = encode_piece_coordinates(board, side) + [0.0] * PIECE_COUNT
+        features[PIECE_COORDINATES + die - 1] = 1.0
+        return features
+
+    features = [0.0] * (BOARD_FEATURES + PIECE_COUNT)
     last = BOARD_SIZE - 1
     for row, cells in enumerate(board):
         for col, piece in enumerate(cells):
@@ -34,13 +59,9 @@ def encode_position(
                 slot += PIECE_COUNT
             # Both sides' pieces must use the same board orientation.
             oriented_row, oriented_col = (last - row, last - col) if side < 0 else (row, col)
-            if spatial:
-                index = (slot * BOARD_SIZE + oriented_row) * BOARD_SIZE + oriented_col
-                features[index] = 1.0
-            else:
-                start = 3 * slot
-                features[start : start + 3] = [1.0, oriented_row / last, oriented_col / last]
-    features[board_features + die - 1] = 1.0
+            index = (slot * BOARD_SIZE + oriented_row) * BOARD_SIZE + oriented_col
+            features[index] = 1.0
+    features[BOARD_FEATURES + die - 1] = 1.0
     return features
 
 

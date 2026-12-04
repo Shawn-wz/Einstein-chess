@@ -753,7 +753,7 @@ foreach ($seed in 64911..64913) {
 ```powershell
 $python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
 g++ -std=c++17 -Wall -Wextra -Wpedantic -O2 -static -I. `
-    build/rollout-first-move-budget.cpp game.cpp ai.cpp policy.cpp save.cpp `
+    build/rollout-first-move-budget.cpp game.cpp ai.cpp network.cpp policy.cpp save.cpp `
     -o build/Einstein-rollout-first-move-budget.exe
 & $python -B build/run-first-move-fixed-budget.py --output build/6.4.6-first-move-repro
 ```
@@ -792,4 +792,40 @@ $python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
 $out = 'build/6.4.6-first-move-training-repro'
 & $python -B build/train-balanced-first-move.py --output $out
 & $python -B build/evaluate-balanced-first-move.py --experiment $out
+```
+
+## 6.6 掷骰前价值模型首轮试验
+
+冻结 `search3` 自对弈生成训练和验证数据。训练集 1,600 局、30,958 个局面，验证集 400 局、7,696 个局面。两组使用独立种子。模型为 `36 → 32 → 16 → 1`，共 1,729 个参数。使用 Adam、学习率 `1e-3`、批大小 256 和训练种子 `66103`，在 45 轮中选择验证交叉熵最低的第 34 轮。验证交叉熵为 0.65855，Brier 分数为 0.23310，训练集胜率作为常数预测时为 0.24982。80 个验证局面上的 C++ 与 PyTorch 价值最大绝对差为 `2.35e-7`。
+
+| 价值搜索 | 对手 | 开局与骰子种子 | 胜局 | 胜率 | 配对近似 95% 区间 |
+| --- | --- | --- | ---: | ---: | --- |
+| `value3` | `search3` | `66104` | 744 / 1,200 | 62.00% | — |
+| `value3` | `search3` | `66105` | 715 / 1,200 | 59.58% | 56.89%–62.27% |
+| `value2` | `search3` | `66105` | 706 / 1,200 | 58.83% | 56.12%–61.55% |
+
+每组 600 个换色配对，区间以每对对局的平均得分计算。复核批次中，`value3` 对同一基线的胜率比 `value2` 高 0.75 个百分点，配对近似 95% 区间为 −2.67 至 +4.17 个百分点。首批 `value3` 平均选步 1.41 ms，同批 `search3` 为 0.64 ms。根据同种子复跑，`value2` 平均选步 0.14 ms，同批 `search3` 为 1.14 ms。耗时覆盖本机选步，随机器负载和对局中出现的局面变化。当前结果衡量单个训练种子的定深模型对 `search3` 的表现。
+
+训练命令见 [development-notes.md](development-notes.md#价值模型训练与对弈)。以下两条命令生成带逐局胜方的复核记录，用于按换色配对计算区间。权重保存在 [PyTorch 检查点](../models/value-selfplay-v1.pt) 和 [C++ 文本权重](../models/value-selfplay-v1.txt)。
+
+```powershell
+.\build\Einstein-match.exe value3=models/value-selfplay-v1.txt search3 600 66105 --export-value build/value-model/value3-test.jsonl 2000
+.\build\Einstein-match.exe value2=models/value-selfplay-v1.txt search3 600 66105 --export-value build/value-model/value2-test.jsonl 3200
+```
+
+### `value2` 对 `search5`
+
+沿用 `value-selfplay-v1.txt`。对手为使用原手写评分的紧凑版五步 Expectiminimax，来自深层搜索蒸馏试验的 `ai-compact.cpp`。先用种子 `66108` 各跑 8 对换色局验证临时对局程序。原版和紧凑版 `search5` 的 16 局逐步棋盘与胜负记录完全一致。正式对局更换为种子 `66109`，使用 1,200 对相同开局和骰序的换色局。
+
+| 策略 | 执红胜局 | 执蓝胜局 | 总胜率 | 平均选步 | 实测最长选步 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `value2` | 644 / 1,200 | 556 / 1,200 | 50.00% | 0.077 ms | 0.793 ms |
+| 紧凑版 `search5` | 644 / 1,200 | 556 / 1,200 | 50.00% | 1.158 ms | 4.727 ms |
+
+`value2` 在 271 对中全胜、658 对各胜一局、271 对全负，按配对均值计算的近似 95% 区间为 48.10%–51.90%。本批棋力持平，`value2` 平均选步约快 15 倍。耗时来自同一个本地进程，覆盖策略选步。原版 `search5` 在 16 局校验中的平均选步约为 232 ms。
+
+正式对局的逐局记录、计时与统计见 `build/value-model/` 下的 `value2-search5.jsonl`、`value2-search5.log` 和 `value2-search5-summary.json`。同目录下的 `run-value2-search5.ps1` 编译临时对局程序、核对试跑轨迹并复跑正式对局，`summarize-value2-search5.py` 按对局编号汇总换色区间。编译脚本使用 `Einstein-chess-ai/build/deep-search-distillation/ai-compact.cpp`，原版试跑可用以下命令复现。
+
+```powershell
+.\build\Einstein-match.exe value2=models/value-selfplay-v1.txt search5 8 66108 --export-value build/value-model/value2-search5-pilot.jsonl 0
 ```

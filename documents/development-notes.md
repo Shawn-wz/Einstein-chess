@@ -50,14 +50,33 @@
 | `save.h`、`save.cpp` | 本地对局存档及 AI 工具的局面读取 |
 | `match.cpp` | 电脑策略自动对局和统计 |
 | `policy.h`、`policy.cpp` | 读取 MLP 和 CNN 权重、编码局面并选步 |
+| `network.h`、`network.cpp` | 编码棋子坐标、读取网络层参数和执行全连接层 |
+| `value.h`、`value.cpp` | 读取价值模型权重并评估掷骰前局面 |
 | [tests/search.cpp](../tests/search.cpp) | 手工核对单个局面的各候选走法分数 |
-| `training/` | 导出、读取训练样本并训练策略网络 |
-| `models/` | 保存选定的策略检查点与 C++ 推理权重 |
+| `training/` | 导出、读取训练样本并训练策略或价值网络 |
+| `models/` | 保存选定的模型检查点与 C++ 推理权重 |
 | `build.ps1` | 默认编译终端版，可选 `-Gui`、`-Match`、`-Search`、`-Sample` 或 `-Rollout` |
 | `README.md` | 暂时留空，开发说明记在本文档中 |
 | `guideline.md`、`rules.md` | 中文进度大纲和棋局规则，各自按需维护 |
 | [experiment-results.md](experiment-results.md) | 对局评测设置、复现命令和实验结果 |
 | `build/` | 需要集中存放可执行文件等编译产物时使用 |
+
+## 价值模型训练与对弈
+
+用 `-Match` 编译自动对局工具。`--export-value` 记录每盘棋的掷骰前局面，终局后为这些局面写入对局编号、棋盘、行动方和最终胜方。同一个策略与自己对弈时只运行一轮。划分数据集时分别生成整局，使用不同的种子和不重叠的对局编号。
+
+```powershell
+.\build.ps1 -Match
+$python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
+$out = 'build/value-model'
+New-Item -ItemType Directory -Force $out | Out-Null
+.\build\Einstein-match.exe search3 search3 1600 66101 --export-value "$out/train.jsonl" 0
+.\build\Einstein-match.exe search3 search3 400 66102 --export-value "$out/validation.jsonl" 1600
+& $python -B training/train-value.py "$out/train.jsonl" "$out/validation.jsonl" models/value-selfplay-v1
+.\build\Einstein-match.exe value3=models/value-selfplay-v1.txt search3 600 66104
+```
+
+训练程序根据验证集交叉熵选取检查点，输出 `.pt` 和相应的 C++ 文本权重 `.txt`。`value3` 表示用模型评价三步搜索的非终局叶子，可以修改数字以比较其他深度。掷骰前价值统一按待行动方编码。搜索内部按根节点的视角比较和传播分数，因此另一方行动时要对预测值取反。终局直接由规则模块判定。
 
 ## 本地编译与运行
 

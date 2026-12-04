@@ -6,32 +6,25 @@
 #include <optional>
 #include <vector>
 
-#include "game.h"
+#include "network.h"
 
-constexpr std::size_t POLICY_INPUTS = 7 * PIECES_PER_SIDE;
+constexpr std::size_t POLICY_INPUTS = PIECE_COORDINATE_COUNT + PIECES_PER_SIDE;
 constexpr std::size_t POLICY_ACTIONS = 3 * PIECES_PER_SIDE;
 
 using PolicyInput = std::array<float, POLICY_INPUTS>;
 using PolicyScores = std::array<float, POLICY_ACTIONS>;
 
-// Store a layer in output-first order, as in the PyTorch checkpoint.
-struct PolicyLayer {
-    std::size_t inputs = 0;
-    std::vector<float> weights;
-    std::vector<float> biases;
-};
-
 // Store the two convolution layers used before the CNN's linear head.
 struct PolicyConvolutions {
-    PolicyLayer first;
-    PolicyLayer second;
+    NetworkLayer first;
+    NetworkLayer second;
 };
 
 // Store an MLP or a CNN. Only the MLP uses the second linear layer.
 struct PolicyNetwork {
-    PolicyLayer first;
-    PolicyLayer second;
-    PolicyLayer output;
+    NetworkLayer first;
+    NetworkLayer second;
+    NetworkLayer output;
     std::optional<PolicyConvolutions> convolutions;
 };
 

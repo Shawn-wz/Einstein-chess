@@ -11,28 +11,33 @@ namespace {
 constexpr double WIN_SCORE = 100.0;
 constexpr double SCORE_TOLERANCE = 1e-9;
 
-double scoreBeforeRoll(const GameState& game, std::uint32_t depth, int rootSide);
+double scoreBeforeRoll(const GameState& game, std::uint32_t depth, int rootSide,
+                       const LeafEvaluator& evaluateLeaf);
 
 // Score a position just after a move, with currentSide still set to the mover.
 // Return the terminal, static, or expected continuation score for rootSide.
-// Set game.currentSide to the next player when continuing the search.
+// Set game.currentSide to the next player before evaluating a pre-roll node.
 double scoreAfterMove(GameState& game, std::uint32_t depth, int rootSide,
-                      bool won) {
+                      bool won, const LeafEvaluator& evaluateLeaf) {
     if (won) {
         return game.currentSide == rootSide ? WIN_SCORE : -WIN_SCORE;
     }
-    if (depth == 0) {
+    if (depth == 0 && !evaluateLeaf) {
         return evaluatePosition(game, rootSide);
     }
 
-    // Advance the local search position before considering the next roll.
     game.currentSide = -game.currentSide;
-    return scoreBeforeRoll(game, depth, rootSide);
+    if (depth == 0) {
+        const double value = evaluateLeaf(game);
+        return WIN_SCORE * (game.currentSide == rootSide ? value : -value);
+    }
+    return scoreBeforeRoll(game, depth, rootSide, evaluateLeaf);
 }
 
 // Score an in-progress turn before rolling, with at least one move left.
 // Return the average value of optimal play over the six possible rolls.
-double scoreBeforeRoll(const GameState& game, std::uint32_t depth, int rootSide) {
+double scoreBeforeRoll(const GameState& game, std::uint32_t depth, int rootSide,
+                       const LeafEvaluator& evaluateLeaf) {
     const bool maximize = game.currentSide == rootSide;
     double total = 0.0;
     for (int die = 1; die <= PIECES_PER_SIDE; ++die) {
@@ -42,7 +47,7 @@ double scoreBeforeRoll(const GameState& game, std::uint32_t depth, int rootSide)
             GameState next = game;
             applyMove(next, move);
             const double score =
-                scoreAfterMove(next, depth - 1, rootSide, hasWon(next));
+                scoreAfterMove(next, depth - 1, rootSide, hasWon(next), evaluateLeaf);
             best = maximize ? std::max(best, score) : std::min(best, score);
         }
         total += best;
@@ -107,7 +112,8 @@ Move chooseGreedyMove(const GameState& game, const std::vector<Move>& moves) {
 // Return the expected scores and immediate-win flags for the moving side.
 std::vector<ScoredMove> scoreSearchMoves(const GameState& game,
                                         const std::vector<Move>& moves,
-                                        std::uint32_t depth) {
+                                        std::uint32_t depth,
+                                        const LeafEvaluator& evaluateLeaf) {
     std::vector<ScoredMove> scores;
     scores.reserve(moves.size());
     for (const Move& move : moves) {
@@ -115,7 +121,7 @@ std::vector<ScoredMove> scoreSearchMoves(const GameState& game,
         applyMove(next, move);
         const bool won = hasWon(next);
         const double score =
-            scoreAfterMove(next, depth - 1, game.currentSide, won);
+            scoreAfterMove(next, depth - 1, game.currentSide, won, evaluateLeaf);
         scores.push_back({move, score, won});
     }
     return scores;

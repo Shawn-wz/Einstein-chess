@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <random>
 #include <vector>
 
@@ -29,12 +30,18 @@ struct ScoredMove {
     bool winsImmediately;
 };
 
+// Estimate a nonterminal, pre-roll position from the next player's perspective.
+// Return an expected outcome between -1 (loss) and +1 (win).
+using LeafEvaluator = std::function<double(const GameState&)>;
+
 // Score the legal moves for the current roll with fixed-depth Expectiminimax.
 // Return scores in input order from game.currentSide's perspective. The game
 // must be in progress and depth must be positive, counting the current move.
+// Use the static evaluation if no leaf evaluator is supplied.
 std::vector<ScoredMove> scoreSearchMoves(const GameState& game,
                                         const std::vector<Move>& moves,
-                                        std::uint32_t depth);
+                                        std::uint32_t depth,
+                                        const LeafEvaluator& evaluateLeaf = {});
 
 // Select a move from a nonempty list of scored root moves.
 // Return the first immediate win if present, or the first highest-scoring move.

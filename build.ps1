@@ -24,7 +24,7 @@ if ($Gui) {
     $buildDir = Join-Path $buildDir 'gui'
 } elseif ($Match) {
     $program = 'Einstein-match'
-    $sources = @('match.cpp', 'game.cpp', 'ai.cpp', 'policy.cpp', 'training/sample.cpp')
+    $sources = @('match.cpp', 'game.cpp', 'ai.cpp', 'network.cpp', 'policy.cpp', 'value.cpp', 'training/sample.cpp')
 } elseif ($Search) {
     $program = 'Einstein-search'
     $sources = @('tests/search.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
@@ -33,7 +33,7 @@ if ($Gui) {
     $sources = @('training/export_sample.cpp', 'training/sample.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 } elseif ($Rollout) {
     $program = 'Einstein-rollout'
-    $sources = @('training/rollout.cpp', 'game.cpp', 'ai.cpp', 'policy.cpp', 'save.cpp')
+    $sources = @('training/rollout.cpp', 'game.cpp', 'ai.cpp', 'network.cpp', 'policy.cpp', 'save.cpp')
 } else {
     $sources = @('main.cpp', 'console.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
 }

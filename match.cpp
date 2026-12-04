@@ -19,18 +19,21 @@
 #include "game.h"
 #include "policy.h"
 #include "training/sample.h"
+#include "value.h"
 
 namespace {
 
 constexpr std::uint32_t SAMPLE_DEPTH = 3;
 
 enum class StrategyKind { Random, Greedy, Search, Policy };
+enum class SampleKind { Policy, Value };
 
-// Store the strategy and its search depth or loaded policy, when applicable.
+// Store the strategy, its search depth, and any loaded network.
 struct Strategy {
     StrategyKind kind;
     std::uint32_t depth = 0;
     std::optional<PolicyNetwork> policy = std::nullopt;
+    std::optional<ValueNetwork> value = std::nullopt;
 };
 
 // Accumulate wins, move counts, and decision times for one color.
@@ -56,7 +59,7 @@ bool parseUnsigned(std::string_view text, std::uint32_t& value) {
 }
 
 // Parse a strategy name from a command-line argument.
-// Return a ready-to-use strategy, or std::nullopt. Report policy file errors
+// Return a ready-to-use strategy, or std::nullopt. Report model file errors
 // to stderr.
 std::optional<Strategy> parseStrategy(std::string_view name) {
     if (name == "random") {
@@ -82,10 +85,25 @@ std::optional<Strategy> parseStrategy(std::string_view name) {
         return Strategy{StrategyKind::Policy, 0, std::move(policy)};
     }
     constexpr std::string_view searchPrefix = "search";
+    constexpr std::string_view valuePrefix = "value";
     std::uint32_t depth;
-    if (name.substr(0, searchPrefix.size()) == searchPrefix &&
+    if (name.compare(0, searchPrefix.size(), searchPrefix) == 0 &&
         parseUnsigned(name.substr(searchPrefix.size()), depth) && depth > 0) {
         return Strategy{StrategyKind::Search, depth};
+    }
+    const auto separator = name.find('=');
+    if (name.compare(0, valuePrefix.size(), valuePrefix) == 0 &&
+        separator != std::string_view::npos && separator >= valuePrefix.size() &&
+        parseUnsigned(name.substr(valuePrefix.size(), separator - valuePrefix.size()), depth) &&
+        depth > 0) {
+        const std::string path{name.substr(separator + 1)};
+        std::ifstream input(path);
+        auto model = readValueNetwork(input);
+        if (!model) {
+            std::cerr << "Could not read value weights: " << path << '\n';
+            return std::nullopt;
+        }
+        return Strategy{StrategyKind::Search, depth, std::nullopt, std::move(model)};
     }
     return std::nullopt;
 }
@@ -97,6 +115,13 @@ Move chooseMove(const Strategy& strategy, const GameState& game, int die,
                 const std::vector<Move>& moves, std::mt19937& moveEngine,
                 std::vector<ScoredMove>* sampleScores) {
     if (strategy.kind == StrategyKind::Search) {
+        if (strategy.value) {
+            const auto scores = scoreSearchMoves(game, moves, strategy.depth,
+                [&strategy](const GameState& leaf) {
+                    return predictValue(*strategy.value, leaf);
+                });
+            return chooseSearchMove(scores);
+        }
         auto scores = scoreSearchMoves(game, moves, strategy.depth);
         const Move move = chooseSearchMove(scores);
         if (sampleScores && strategy.depth == SAMPLE_DEPTH) {
@@ -115,20 +140,26 @@ Move chooseMove(const Strategy& strategy, const GameState& game, int die,
 
 // Play one game from the supplied starting state.
 // Add each side's moves and decision times to stats and credit the winner.
-// If samples is supplied, write each position before its move using gameId.
+// When samples is supplied, write scored moves or pre-roll boards with outcomes.
 void playGame(GameState game, const Strategy& red, const Strategy& blue,
               std::uint32_t diceSeed, std::uint32_t moveSeed, MatchStats& stats,
-              std::uint32_t gameId, std::ostream* samples) {
+              std::uint32_t gameId, std::ostream* samples, SampleKind sampleKind) {
     using Clock = std::chrono::steady_clock;
     // Keep dice rolls repeatable regardless of how often a strategy draws.
     std::mt19937 diceEngine(diceSeed);
     std::mt19937 moveEngine(moveSeed);
     std::uniform_int_distribution<int> rollDie(1, PIECES_PER_SIDE);
+    const bool exportPolicy = samples && sampleKind == SampleKind::Policy;
+    const bool exportValue = samples && sampleKind == SampleKind::Value;
+    std::vector<GameState> positions;
 
     while (true) {
         const bool redTurn = game.currentSide == RED;
         const Strategy& strategy = redTurn ? red : blue;
         SideStats& side = redTurn ? stats.red : stats.blue;
+        if (exportValue) {
+            positions.push_back(game);
+        }
         const int die = rollDie(diceEngine);
         const std::vector<Move> moves = getLegalMoves(game, die);
 
@@ -136,7 +167,7 @@ void playGame(GameState game, const Strategy& red, const Strategy& blue,
         std::vector<ScoredMove> sampleScores;
         const auto start = Clock::now();
         const Move move = chooseMove(strategy, game, die, moves, moveEngine,
-                                     samples ? &sampleScores : nullptr);
+                                     exportPolicy ? &sampleScores : nullptr);
         const auto elapsed = Clock::now() - start;
         const double micros =
             std::chrono::duration<double, std::micro>(elapsed).count();
@@ -144,7 +175,7 @@ void playGame(GameState game, const Strategy& red, const Strategy& blue,
         side.totalMicros += micros;
         side.maxMicros = std::max(side.maxMicros, micros);
 
-        if (samples) {
+        if (exportPolicy) {
             // Reuse depth-3 scores when the playing strategy already computed them.
             if (sampleScores.empty()) {
                 sampleScores = scoreSearchMoves(game, moves, SAMPLE_DEPTH);
@@ -155,6 +186,11 @@ void playGame(GameState game, const Strategy& red, const Strategy& blue,
         applyMove(game, move);
         if (hasWon(game)) {
             ++side.wins;
+            if (exportValue) {
+                for (const GameState& position : positions) {
+                    writeValueSample(*samples, gameId, position, game.currentSide);
+                }
+            }
             return;
         }
         game.currentSide = -game.currentSide;
@@ -167,7 +203,7 @@ void playGame(GameState game, const Strategy& red, const Strategy& blue,
 // If samples is supplied, write each game's samples starting at firstGameId.
 MatchStats runMatch(const Strategy& red, const Strategy& blue, std::uint32_t games,
                     std::uint32_t seed, std::uint32_t firstGameId,
-                    std::ostream* samples) {
+                    std::ostream* samples, SampleKind sampleKind) {
     std::mt19937 setupEngine(seed);
     MatchStats stats;
     for (std::uint32_t i = 0; i < games; ++i) {
@@ -181,7 +217,7 @@ MatchStats runMatch(const Strategy& red, const Strategy& blue, std::uint32_t gam
         const std::uint32_t diceSeed = setupEngine();
         const std::uint32_t moveSeed = setupEngine();
         playGame(createGame(RED, redOpening, blueOpening), red, blue, diceSeed,
-                 moveSeed, stats, firstGameId + i, samples);
+                 moveSeed, stats, firstGameId + i, samples, sampleKind);
         if (samples && !*samples) {
             break;
         }
@@ -207,7 +243,11 @@ void printStats(std::string_view color, std::string_view strategy,
 // Print the results to stdout and optionally write scored positions to a file.
 // Return 0 on success or 1 after reporting invalid arguments or a file error.
 int main(int argc, char* argv[]) {
-    const bool exportSamples = argc == 8 && std::string_view(argv[5]) == "--export";
+    const std::string_view exportOption = argc == 8 ? argv[5] : "";
+    const bool exportValue = exportOption == "--export-value";
+    const bool exportSamples = exportOption == "--export" || exportValue;
+    const bool swapColors = !exportValue || std::string_view(argv[1]) != argv[2];
+    const auto sampleKind = exportValue ? SampleKind::Value : SampleKind::Policy;
     const bool validArgCount = argc == 5 || exportSamples;
     const auto red = validArgCount ? parseStrategy(argv[1]) : std::nullopt;
     const auto blue = validArgCount ? parseStrategy(argv[2]) : std::nullopt;
@@ -219,9 +259,10 @@ int main(int argc, char* argv[]) {
         (exportSamples && !parseUnsigned(argv[7], firstGameId))) {
         std::cerr << "Usage: Einstein-match.exe <red> <blue> "
                      "<games-per-assignment> <seed> "
-                     "[--export <jsonl-path> <first-game-id>]\n"
+                     "[--export <jsonl-path> <first-game-id> | "
+                     "--export-value <jsonl-path> <first-game-id>]\n"
                   << "Strategies: random, greedy, search<N> (e.g. search3), "
-                     "policy, policy=<weights-path>.\n"
+                     "policy, policy=<weights-path>, value<N>=<weights-path>.\n"
                   << "Seed: 0-4294967295.\n";
         return 1;
     }
@@ -229,7 +270,7 @@ int main(int argc, char* argv[]) {
     std::ofstream sampleFile;
     std::ostream* samples = nullptr;
     if (exportSamples) {
-        const auto lastGameId = firstGameId + 2 * std::uint64_t{games} - 1;
+        const auto lastGameId = firstGameId + (swapColors ? 2 : 1) * std::uint64_t{games} - 1;
         if (lastGameId > std::numeric_limits<std::uint32_t>::max()) {
             std::cerr << "Game IDs must fit in the range 0-4294967295.\n";
             return 1;
@@ -245,7 +286,7 @@ int main(int argc, char* argv[]) {
     std::cout << "Seed " << seed << ", " << games << " games per assignment\n"
               << std::fixed << std::setprecision(2);
 
-    const MatchStats first = runMatch(*red, *blue, games, seed, firstGameId, samples);
+    const MatchStats first = runMatch(*red, *blue, games, seed, firstGameId, samples, sampleKind);
     if (exportSamples && !sampleFile) {
         std::cerr << "Could not write sample file: " << argv[6] << '\n';
         return 1;
@@ -254,9 +295,14 @@ int main(int argc, char* argv[]) {
     printStats("Red", argv[1], first.red, games);
     printStats("Blue", argv[2], first.blue, games);
 
-    // Assign each strategy the other color and reuse the same batch seed.
-    const MatchStats swapped =
-        runMatch(*blue, *red, games, seed, firstGameId + games, samples);
+    // Value self-play with the same strategy would replay identical games.
+    if (swapColors) {
+        const MatchStats swapped =
+            runMatch(*blue, *red, games, seed, firstGameId + games, samples, sampleKind);
+        std::cout << "\nSwapped assignment\n";
+        printStats("Red", argv[2], swapped.red, games);
+        printStats("Blue", argv[1], swapped.blue, games);
+    }
     if (exportSamples) {
         sampleFile.close();
         if (!sampleFile) {
@@ -264,8 +310,5 @@ int main(int argc, char* argv[]) {
             return 1;
         }
     }
-    std::cout << "\nSwapped assignment\n";
-    printStats("Red", argv[2], swapped.red, games);
-    printStats("Blue", argv[1], swapped.blue, games);
     return 0;
 }
