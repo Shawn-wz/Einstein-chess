@@ -238,6 +238,25 @@ Python 读取后补上 `best_actions`，以及长度为 18 的 `legal_mask` 和 
 Get-Content .\build\samples.jsonl | conda run --no-capture-output -n einstein-ai python .\training\read_sample.py --mode soft
 ```
 
+### 与 search3 逐手对局
+
+`Einstein-duel.exe` 供外部代理逐手对局，对手固定为同一套 `search3`。工具无状态：每次调用用种子和已下的走法重放整局，自动走完对手回合，停在下一次代理决策处，只打印棋盘、当回合骰点和合法走法，不打印任何搜索评分。
+
+```powershell
+.\build.ps1 -Duel
+.\build\Einstein-duel.exe --seed 70004 --side red --moves 3,1,2,2
+```
+
+`--moves` 是代理每手的合法走法序号（从 1 开始，按打印顺序），空列表写成 `--moves ''`。`--opening 3,4,2,6,1,5` 可指定自己的布阵，默认与对手一样按种子洗牌。`--depth` 换对手深度，`--json` 输出结构化局面。走法越界或对局已结束时工具以退出码 2 拒绝并列出当时的合法走法，因此外部代理不可能下出非法步。
+
+`--record-dir <目录>` 把代理的每一手写成 `<目录>/seed<种子>-<颜色>.jsonl`，字段为 `game`、`seed`、`side`、`move_no`、`die`、`board`、`legal_actions`、`chosen_action`、`chosen_from`、`chosen_to`。前四个字段中除 `move_no` 外都与训练样本一致，`chosen_action` 是代理的选择，可用于模仿学习。同一局重复调用会重写同一文件，内容不变。
+
+```powershell
+.\build\Einstein-duel.exe --seed 70004 --side red --moves 3,1,2,2,3,3,2,3 --record-dir duel
+```
+
+与 `search3` 的五局记录见 [duel-games.md](duel-games.md)。
+
 ### 训练第一版策略 MLP
 
 在项目根目录运行下列命令。脚本默认读取 `build/6.3.2-pilot-v2/` 中现有的训练集和验证集。将 `$python` 指向 `einstein-ai` 环境中的解释器。如果终端已经激活该环境，可将它设为 `python`。

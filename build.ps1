@@ -1,5 +1,5 @@
 # Build the console game, GUI game, or an AI tool.
-# Usage: .\build.ps1 [-Gui | -Match | -Search | -Sample | -Rollout]
+# Usage: .\build.ps1 [-Gui | -Match | -Search | -Sample | -Rollout | -Duel]
 #
 # The build runs with a minimal PATH: only the compiler's own bin directory plus
 # the Windows system directories. Other toolchains on PATH (Conda's
@@ -8,14 +8,15 @@
 # before the MSYS2 directory, g++ loads the wrong version and dies with exit
 # code 1 without printing anything.
 
-param([switch]$Gui, [switch]$Match, [switch]$Search, [switch]$Sample, [switch]$Rollout)
+param([switch]$Gui, [switch]$Match, [switch]$Search, [switch]$Sample, [switch]$Rollout,
+      [switch]$Duel)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $buildDir = Join-Path $root 'build'
-$toolCount = [int][bool]$Match + [int][bool]$Search + [int][bool]$Sample + [int][bool]$Rollout
+$toolCount = [int][bool]$Match + [int][bool]$Search + [int][bool]$Sample + [int][bool]$Rollout + [int][bool]$Duel
 if (($toolCount + [int][bool]$Gui) -gt 1) {
-    throw 'Choose at most one of -Gui, -Match, -Search, -Sample, and -Rollout.'
+    throw 'Choose at most one of -Gui, -Match, -Search, -Sample, -Rollout, and -Duel.'
 }
 $program = 'Einstein-chess'
 if ($Gui) {
@@ -25,6 +26,9 @@ if ($Gui) {
 } elseif ($Match) {
     $program = 'Einstein-match'
     $sources = @('match.cpp', 'game.cpp', 'ai.cpp', 'policy.cpp', 'training/sample.cpp')
+} elseif ($Duel) {
+    $program = 'Einstein-duel'
+    $sources = @('duel.cpp', 'game.cpp', 'ai.cpp')
 } elseif ($Search) {
     $program = 'Einstein-search'
     $sources = @('tests/search.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
