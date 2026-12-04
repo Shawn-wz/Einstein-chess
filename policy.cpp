@@ -10,39 +10,41 @@ namespace {
 
 // Read the weights then the biases of one layer.
 // Update layer and return true only if every expected value is finite.
-template <std::size_t Inputs, std::size_t Outputs>
-bool readLayer(std::istream& input, PolicyLayer<Inputs, Outputs>& layer) {
-    for (auto& row : layer.weights) {
-        for (float& weight : row) {
+bool readLayer(std::istream& input, std::size_t inputs, std::size_t outputs,
+               PolicyLayer& layer) {
+    layer.inputs = inputs;
+    for (std::size_t unit = 0; unit < outputs; ++unit) {
+        for (std::size_t feature = 0; feature < inputs; ++feature) {
+            float weight;
             if (!(input >> weight) || !std::isfinite(weight)) {
                 return false;
             }
+            layer.weights.push_back(weight);
         }
     }
-    for (float& bias : layer.biases) {
+    for (std::size_t unit = 0; unit < outputs; ++unit) {
+        float bias;
         if (!(input >> bias) || !std::isfinite(bias)) {
             return false;
         }
+        layer.biases.push_back(bias);
     }
     return true;
 }
 
 // Apply one linear layer, optionally followed by ReLU.
-// Return one weighted sum plus bias per output unit.
-template <std::size_t Inputs, std::size_t Outputs>
-std::array<float, Outputs> forwardLayer(const PolicyLayer<Inputs, Outputs>& layer,
-                                        const std::array<float, Inputs>& input,
-                                        bool relu) {
-    std::array<float, Outputs> output{};
-    for (std::size_t unit = 0; unit < Outputs; ++unit) {
+// Write one weighted sum plus bias per output unit to the caller's buffer.
+void forwardLayer(const PolicyLayer& layer, const float* input, float* output,
+                  bool relu) {
+    for (std::size_t unit = 0; unit < layer.biases.size(); ++unit) {
+        const float* weights = layer.weights.data() + unit * layer.inputs;
         float score = 0.0f;
-        for (std::size_t feature = 0; feature < Inputs; ++feature) {
-            score += layer.weights[unit][feature] * input[feature];
+        for (std::size_t feature = 0; feature < layer.inputs; ++feature) {
+            score += weights[feature] * input[feature];
         }
         score += layer.biases[unit];
         output[unit] = relu ? std::max(0.0f, score) : score;
     }
-    return output;
 }
 
 } // namespace
@@ -54,14 +56,14 @@ std::optional<PolicyNetwork> readPolicyNetwork(std::istream& input) {
     std::size_t inputs, first, second, outputs;
     if (!(input >> version >> inputs >> first >> second >> outputs) ||
         version != "einstein-policy-v1" || inputs != POLICY_INPUTS ||
-        first != POLICY_HIDDEN || second != POLICY_HIDDEN ||
-        outputs != POLICY_ACTIONS) {
+        first == 0 || second == 0 || outputs != POLICY_ACTIONS) {
         return std::nullopt;
     }
 
     PolicyNetwork policy;
-    if (!readLayer(input, policy.first) || !readLayer(input, policy.second) ||
-        !readLayer(input, policy.output)) {
+    if (!readLayer(input, inputs, first, policy.first) ||
+        !readLayer(input, first, second, policy.second) ||
+        !readLayer(input, second, outputs, policy.output)) {
         return std::nullopt;
     }
     input >> std::ws;
@@ -97,9 +99,13 @@ PolicyInput encodePolicyInput(const GameState& game, int die) {
 
 // Evaluate the three layers and return raw action logits.
 PolicyScores predictPolicy(const PolicyNetwork& policy, const PolicyInput& input) {
-    const auto first = forwardLayer(policy.first, input, true);
-    const auto second = forwardLayer(policy.second, first, true);
-    return forwardLayer(policy.output, second, false);
+    std::vector<float> first(policy.first.biases.size());
+    std::vector<float> second(policy.second.biases.size());
+    PolicyScores scores{};
+    forwardLayer(policy.first, input.data(), first.data(), true);
+    forwardLayer(policy.second, first.data(), second.data(), true);
+    forwardLayer(policy.output, second.data(), scores.data(), false);
+    return scores;
 }
 
 // Choose a move from the nonempty legal list for die.

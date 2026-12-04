@@ -3,23 +3,30 @@ from pathlib import Path
 
 import torch
 
-LAYERS = (42, 32, 32, 18)
+INPUTS = 42
+ACTIONS = 18
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parents[1] / "build" / "6.3.4"
 
 
 def policy_text(checkpoint_path: Path) -> str:
     """Return the v1 C++ policy file as text from a PyTorch checkpoint.
 
-    Read the current ReLU MLP's state dictionary on CPU. Format each layer
+    Read a two-hidden-layer ReLU MLP's state dictionary on CPU. Format each layer
     as output-major weight rows followed by a row of biases. Raise ValueError
     if a tensor's shape, type, or values are invalid for the v1 format.
     """
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     state = checkpoint["model_state_dict"]
-    rows = ["einstein-policy-v1 " + " ".join(map(str, LAYERS))]
-    for layer, (inputs, outputs) in enumerate(zip(LAYERS, LAYERS[1:])):
+    layer_sizes = [INPUTS]
+    rows = []
+    for layer in range(3):
         weights = state[f"{2 * layer}.weight"]
         biases = state[f"{2 * layer}.bias"]
+        inputs = layer_sizes[-1]
+        if weights.ndim != 2 or weights.shape[1] != inputs or weights.shape[0] < 1:
+            raise ValueError(f"Invalid weight shape in linear layer {layer + 1}.")
+        outputs = weights.shape[0]
+        layer_sizes.append(outputs)
         for tensor, shape in ((weights, (outputs, inputs)), (biases, (outputs,))):
             if (
                 tensor.shape != shape
@@ -32,6 +39,16 @@ def policy_text(checkpoint_path: Path) -> str:
         for row in weights.tolist():
             rows.append(" ".join(format(value, ".9g") for value in row))
         rows.append(" ".join(format(value, ".9g") for value in biases.tolist()))
+    if layer_sizes[-1] != ACTIONS:
+        raise ValueError(f"A v1 policy must have {ACTIONS} action outputs.")
+    config = checkpoint.get("model_config")
+    if config is not None and (
+        list(config["layers"]) != layer_sizes
+        or config["activation"] != "relu"
+        or config["encoding"] != "moving-side-piece-coordinates"
+    ):
+        raise ValueError("The model configuration does not match the v1 ReLU policy format.")
+    rows.insert(0, "einstein-policy-v1 " + " ".join(map(str, layer_sizes)))
     return "\n".join(rows) + "\n"
 
 

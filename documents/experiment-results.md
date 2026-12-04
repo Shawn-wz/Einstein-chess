@@ -281,3 +281,54 @@ foreach ($rate in '1e-4', '3e-4', '1e-3') {
         --output "$data/learning-rate/policy-lr-$rate-e100.pt"
 }
 ```
+
+### 参数量比较
+
+两组分别用 `42 → 32 → 32 → 18` 和 `42 → 64 → 32 → 18` 的 ReLU MLP。训练均使用扩充后的 18,508 个训练局面、Adam、学习率 `1e-4`、批大小 32、温度 `1.0` 的 soft 标签和无训练掩码，共 100 轮、57,900 次更新。初始化种子和独立的批次洗牌种子均为 `42`。为保证两组读取相同批次，窄模型也以独立的洗牌种子重新训练。
+
+| 隐藏层宽度 | 参数量 | 验证交叉熵 ↓ | 最优走法命中 ↑ | 多步可选时命中 ↑ | 平均搜索分损失 ↓ | 立即获胜命中 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32、32 | 3,026 | 1.113550 | 55.12%（2,517/4,566） | 53.79% | 3.107278 | 241/250 |
+| 64、32 | 5,426 | 1.097418 | 54.64%（2,495/4,566） | 53.29% | 3.250134 | 241/250 |
+
+用两个模型分别与冻结监督基线、`greedy` 和 `search3` 换色对局，再让宽模型与窄模型直接交手。每个配对都用 `63721–63724` 四个新种子，每个种子执红、执蓝各 250 局。七组共 14,000 局。每行按左侧模型统计，两色分母均为 1,000。
+
+| 左侧模型 | 对手 | 执红胜场 | 执蓝胜场 | 合计胜率 |
+| --- | --- | ---: | ---: | ---: |
+| 32、32 | 冻结监督基线 | 621 | 521 | 57.10%（1,142/2,000） |
+| 64、32 | 冻结监督基线 | 620 | 536 | 57.80%（1,156/2,000） |
+| 32、32 | `greedy` | 630 | 576 | 60.30%（1,206/2,000） |
+| 64、32 | `greedy` | 637 | 589 | 61.30%（1,226/2,000） |
+| 32、32 | `search3` | 580 | 487 | 53.35%（1,067/2,000） |
+| 64、32 | `search3` | 575 | 492 | 53.35%（1,067/2,000） |
+| 64、32 | 32、32 | 551 | 454 | 50.25%（1,005/2,000） |
+
+加宽第一隐藏层增加约 79% 的参数。宽模型的验证交叉熵更低，对冻结基线和 `greedy` 的胜率略高。窄模型的验证最优走法命中率和平均搜索分损失更好，两者直接交手相差 10 胜。选用 3,026 参数的窄模型作为扩充数据训练版，保存为 [supervised-expanded.pt](../models/supervised-expanded.pt) 和 [supervised-expanded.txt](../models/supervised-expanded.txt)。冻结监督基线保留供独立对照。
+
+两个网络在 4,566 个验证局面上的 C++ 与 PyTorch 合法选步均一致，logits 最大绝对差为 `7.63e-6`。用旧版和新版对局工具复跑冻结基线对 `greedy` 的种子 `63501`，胜场和选步数一致。
+
+在项目根目录运行以下命令可复现。两组训练和七组对局实际并行运行，命令可逐行执行。
+
+```powershell
+$python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
+$data = 'build/6.3.6'
+$output = "$data/width"
+$common = @('--train', "$data/einstein-6.3.6-train.jsonl",
+    '--validation', "$data/einstein-6.3.6-validation.jsonl",
+    '--mode', 'soft', '--temperature', '1.0', '--batch-size', '32',
+    '--seed', '42', '--data-seed', '42', '--learning-rate', '1e-4', '--epochs', '100')
+foreach ($width in 32, 64) {
+    $model = "$output/policy-mlp-$width-32"
+    & $python -B training/train-policy.py @common --hidden-sizes $width 32 --output "$model.pt"
+    & $python -B training/export-policy.py "$model.pt" --output "$model.txt"
+}
+.\build.ps1 -Match
+foreach ($seed in 63721, 63722, 63723, 63724) {
+    foreach ($width in 32, 64) {
+        foreach ($opponent in 'policy=models/supervised-baseline.txt', 'greedy', 'search3') {
+            .\build\Einstein-match.exe "policy=$output/policy-mlp-$width-32.txt" $opponent 250 $seed
+        }
+    }
+    .\build\Einstein-match.exe "policy=$output/policy-mlp-64-32.txt" "policy=$output/policy-mlp-32-32.txt" 250 $seed
+}
+```

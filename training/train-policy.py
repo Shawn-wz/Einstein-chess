@@ -41,12 +41,14 @@ def encode_position(board: list[list[int]], side: int, die: int) -> list[float]:
 
 
 def load_data(
-    path: Path, shuffle: bool, mode: str, temperature: float, batch_size: int
+    path: Path, shuffle: bool, mode: str, temperature: float, batch_size: int,
+    *, generator: torch.Generator | None = None,
 ) -> DataLoader:
     """Return batches of encoded positions, labels, and evaluation data.
 
     Read scored JSON Lines from path. Store action masks in the fixed action
     order so positions with different numbers of best moves can share a batch.
+    Use generator for shuffling when supplied.
     """
     features = []
     labels = []
@@ -78,7 +80,7 @@ def load_data(
         torch.tensor(scores, dtype=torch.float64),
         torch.tensor(immediate_wins, dtype=torch.bool),
     )
-    return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle)
+    return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, generator=generator)
 
 
 def policy_loss(logits: Tensor, labels: Tensor, masks: Tensor, masked: bool) -> Tensor:
@@ -188,18 +190,32 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--data-seed", type=int, help="Seed batch shuffling separately.")
+    parser.add_argument(
+        "--hidden-sizes", type=int, nargs=2, default=LAYERS[1:-1],
+        metavar=("FIRST", "SECOND"),
+    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 1:
         parser.error("--epochs and --batch-size must be positive")
     if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
         parser.error("--learning-rate must be finite and positive")
+    if min(args.hidden_sizes) < 1:
+        parser.error("--hidden-sizes must be positive")
 
     torch.set_num_threads(1)
     torch.manual_seed(args.seed)
-    train_dataloader = load_data(args.train, True, args.mode, args.temperature, args.batch_size)
+    shuffle_generator = None
+    if args.data_seed is not None:
+        shuffle_generator = torch.Generator().manual_seed(args.data_seed)
+    train_dataloader = load_data(
+        args.train, True, args.mode, args.temperature, args.batch_size,
+        generator=shuffle_generator,
+    )
     val_dataloader = load_data(args.validation, False, args.mode, args.temperature, args.batch_size)
-    inputs, first, second, outputs = LAYERS
+    layers = (LAYERS[0], *args.hidden_sizes, LAYERS[-1])
+    inputs, first, second, outputs = layers
     model = nn.Sequential(
         nn.Linear(inputs, first), nn.ReLU(), nn.Linear(first, second), nn.ReLU(),
         nn.Linear(second, outputs),
@@ -229,7 +245,7 @@ def main() -> None:
         {
             "model_state_dict": model.state_dict(),
             "model_config": {
-                "layers": list(LAYERS),
+                "layers": list(layers),
                 "activation": "relu",
                 "encoding": "moving-side-piece-coordinates",
             },
@@ -243,6 +259,7 @@ def main() -> None:
                 "batch_size": args.batch_size,
                 "learning_rate": args.learning_rate,
                 "seed": args.seed,
+                "data_seed": args.data_seed,
             },
             "training_loss": train_loss,
             "validation_metrics": metrics,

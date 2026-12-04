@@ -175,7 +175,8 @@ $python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
 .\build\Einstein-match.exe "policy=build/6.3.4/policy-soft-masked.txt" policy 5 63401
 ```
 
-- 导出器从检查点读取 `model_state_dict`，默认把文本权重放在 `build/6.3.4/`，也可以用 `--output` 指定位置。v1 对应当前 C++ 实现的 `42 → 32 → 32 → 18` ReLU MLP。文件以 `einstein-policy-v1 42 32 32 18` 开头，每个线性层依次存按输出单元排列的权重和一行偏置。
+- 训练时可用 `--hidden-sizes FIRST SECOND` 指定两个隐藏层的宽度，默认均为 32。比较不同宽度时，用相同的 `--data-seed` 单独固定批次的洗牌顺序，`--seed` 固定模型初始化所用的随机种子。
+- 导出器从检查点读取 `model_state_dict`，默认把文本权重放在 `build/6.3.4/`，也可以用 `--output` 指定位置。v1 对应 `42 → 第一隐藏层 → 第二隐藏层 → 18` 的 ReLU MLP。文件头记录四层宽度，例如 `einstein-policy-v1 42 64 32 18`。C++ 按文件头读取各层，每个线性层依次存按输出单元排列的权重和一行偏置。
 - 两个策略参数都接受 `policy` 或 `policy=<权重路径>`。前者默认读当前工作目录下的 `build/6.3.4/policy-soft-unmasked.txt`。后者可以为双方指定不同模型，含空格时给整个参数加引号。权重在开赛前读取，换色时模型随策略交换。
 - C++ 运行时可直接用可执行文件和文本权重。已掷出的骰点用于编码和生成合法走法。模型给 18 个动作打分，程序只比较合法动作的分数，同分取编号较小的一步。`--export` 仍为导出的局面附上 `search3` 教师分数。
 

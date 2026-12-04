@@ -4,28 +4,28 @@
 #include <cstddef>
 #include <iosfwd>
 #include <optional>
+#include <vector>
 
 #include "game.h"
 
 constexpr std::size_t POLICY_INPUTS = 7 * PIECES_PER_SIDE;
-constexpr std::size_t POLICY_HIDDEN = 32;
 constexpr std::size_t POLICY_ACTIONS = 3 * PIECES_PER_SIDE;
 
 using PolicyInput = std::array<float, POLICY_INPUTS>;
 using PolicyScores = std::array<float, POLICY_ACTIONS>;
 
 // Store a linear layer in output-first order, as in the PyTorch checkpoint.
-template <std::size_t Inputs, std::size_t Outputs>
 struct PolicyLayer {
-    std::array<std::array<float, Inputs>, Outputs> weights;
-    std::array<float, Outputs> biases;
+    std::size_t inputs = 0;
+    std::vector<float> weights;
+    std::vector<float> biases;
 };
 
-// Store the parameters of the 42 -> 32 -> 32 -> 18 policy MLP.
+// Store a policy MLP with two ReLU hidden layers sized by the weights file.
 struct PolicyNetwork {
-    PolicyLayer<POLICY_INPUTS, POLICY_HIDDEN> first;
-    PolicyLayer<POLICY_HIDDEN, POLICY_HIDDEN> second;
-    PolicyLayer<POLICY_HIDDEN, POLICY_ACTIONS> output;
+    PolicyLayer first;
+    PolicyLayer second;
+    PolicyLayer output;
 };
 
 // Read a v1 text policy exported by training/export-policy.py.
