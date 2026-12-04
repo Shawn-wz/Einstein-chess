@@ -110,7 +110,12 @@ C++ 负责棋规、搜索、样本生成和对局。Python 负责构造监督标
 - 沿用红蓝互换的配对对局。记录每个种子下的胜局数、分阵营和合计胜率、单步耗时，以及不同种子下的波动。在 [experiment-results.md](experiment-results.md) 保存训练预算、对手配比和对局结果。若优势只在部分种子或对手上出现，按实际结果报告。
 - **验收**　保存选定检查点及对应的 C++ 权重，核对 Python 和 C++ 的选步一致。用与起点基线、固定对手 GRPO 两组的比较，分别检验 GRPO 微调和加入快照对手带来的变化。6.5 可直接用导出权重做纯策略与浅层战术混合策略的对照。
 
-6.3.6 的调参和 6.4 的 GRPO 训练在合并前分属 `feature/ai-strategy` 与 `feature/grpo`，两条路线需要同时修改代码时使用独立的 Git worktree。现已汇合到集成分支，6.4.5 在新基线上重新测量。6.4.3 和 6.4.4 的实测结果以冻结的 `supervised-baseline` 为起点，换成扩充数据训练版后需按 6.4.5 重新评测。
+6.4.5 已在 `experiment/grpo-v2` 上从扩充监督基线重新训练、选取并评测两个 GRPO 版本。结果和复现命令见 [experiment-results.md](experiment-results.md#645-扩充监督基线上的-grpo-评估)。用于 6.5 对照的权重为 [固定 search3](../models/grpo-v2-fixed-search3.txt) 和 [混合快照](../models/grpo-v2-mixed-snapshots.txt)。
+
+### 6.4.6 扩大固定对手 GRPO 的训练预算
+
+- 从扩充监督基线出发，固定 `search3` 对手。每轮重抽 96 个局面，每组续弈 8 次，按第 5、15、30 轮记录棋力和选步变化。
+- 已完成一套种子的 30 轮训练和首步采样诊断。本轮胜率未随预算增加而提高。训练设置、配对评测及八次续弈的排序一致性见 [experiment-results.md](experiment-results.md#646-固定对手-grpo-的训练预算实验)。
 
 ## 6.5 将直接策略与浅层战术检查结合
 
