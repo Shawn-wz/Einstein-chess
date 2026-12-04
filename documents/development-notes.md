@@ -43,7 +43,7 @@
 | `ai.h`、`ai.cpp` | 电脑选步策略和局面评分 |
 | `match.cpp` | 电脑策略自动对局和统计 |
 | [tests/search.cpp](../tests/search.cpp) | 手工核对单个局面的各候选走法分数 |
-| `training/` | 导出单个局面的训练样本并在 Python 中读取 |
+| `training/` | 导出、读取训练样本并训练策略网络 |
 | `save.h`、`save.cpp` | 本地对局状态、纯文本存盘和读盘 |
 | `build.ps1` | 编译脚本，生成本地游戏或 AI 工具 |
 | `README.md` | 中文项目介绍、编译和运行命令、操作方式 |
@@ -144,6 +144,22 @@ Python 读取后补上 `best_actions`，以及长度为 18 的 `legal_mask` 和 
 ```powershell
 Get-Content .\build\samples.jsonl | conda run --no-capture-output -n einstein-ai python .\training\read_sample.py --mode soft
 ```
+
+### 训练第一版策略 MLP
+
+在项目根目录运行下列命令。脚本默认读取 `build/6.3.2-pilot-v2/` 中现有的训练集和验证集。将 `$python` 指向 `einstein-ai` 环境中的解释器。如果终端已经激活该环境，可将它设为 `python`。
+
+```powershell
+$python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
+& $python -B .\training\train-policy.py
+& $python -B .\training\train-policy.py --mask-training
+& $python -B .\training\train-policy.py --mode hard
+& $python -B .\training\train-policy.py --mode hard --mask-training
+```
+
+- 输入先统一为当前行动方视角。蓝方行动时把双方棋子位置一起旋转 180°。按己方 1–6 号、对方 1–6 号的顺序，为每枚棋子记录存活位、行除以 4、列除以 4，再接六维骰点 one-hot。被吃掉的棋子对应三个零。
+- 默认用 `soft` 标签、温度 `1.0`、批大小 `32`、Adam 学习率 `0.001`、随机种子 `42`，训练 50 轮。默认在 18 个动作上计算交叉熵，`--mask-training` 将归一化范围缩到合法动作。两种模式在验证时都只从合法动作中选步。
+- 默认把最后一轮模型存为 `build/6.3.3/policy-<mode>-<masked或unmasked>.pt`。检查点保存 `model_state_dict`、模型结构和输入编码、训练设置及验证指标。可用 `--output` 改存放位置，用 `--train` 和 `--validation` 指定其他数据。用 `--help` 查看全部参数。
 
 ## Git 分支
 
