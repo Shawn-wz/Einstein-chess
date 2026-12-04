@@ -204,6 +204,25 @@ $train = '.\build\6.3.2-pilot-v2\einstein-6.3.2-pilot-v2-train.jsonl'
 - 输出每行是一组，含 `group_id`、原 `game_id`、`board`、`side`、`die`、`legal_actions`、`opponent` 和 `policy_version`。`rollouts` 内记录每次的起始 `action`、其自然对数概率 `old_log_prob`、胜方 `winner`、起始行动方视角的 `reward`、总步数 `plies`、`dice_seed` 和 `move_seed`。红方用 `1`，蓝方用 `-1`。单一合法动作的局面也会导出，其 `old_log_prob` 为 `0`。
 - 固定输入顺序、权重、对手、组大小和种子，在同一次编译的程序上可复现整份输出。命令会覆盖同名的中间文本和输出 JSONL。
 
+### 使用策略快照对手
+
+在 `Einstein-rollout` 的组大小后传入 `snapshots <百分比> <池文件>`。每组以该百分比的概率从池内等概率抽取一个快照，其余组使用 `search3`。抽中的对手贯穿组内所有续弈，走棋时复用 `choosePolicyMove`，从合法走法中选最高分。对手抽样和每条续弈的骰子、走法种子分别生成，因此可以用相同种子与固定 `search3` 做配对对照。
+
+池文件每行写一个唯一名称和一份 C++ 文本权重路径，用空格分隔。相对路径以池文件所在目录为准。名称可用字母、数字、点、下划线和连字符。由调用方在轮次开始前决定保留哪些旧快照，并把已导出的新权重加入下一轮的池文件。
+
+```text
+supervised-baseline ../../models/supervised-baseline.txt
+round-01 round-01/policy.txt
+```
+
+例如，上面的 `pool.txt` 放在 `build/6.4/` 时，可以这样生成下一批数据。
+
+```powershell
+.\build\Einstein-rollout.exe .\build\6.4\positions.txt .\build\6.4\round-01\policy.txt round-01 .\build\6.4\rollouts-mixed.jsonl 64412 8 snapshots 50 .\build\6.4\pool.txt
+```
+
+JSONL 的 `opponent` 字段记录实选的 `search3` 或 `snapshot:<名称>`，`policy_version` 仍记录负责采样的训练方策略。同批 JSONL 可以包含不同对手，直接传给 `train-grpo.py` 更新。
+
 ### 使用一批续弈数据更新 GRPO
 
 将上一节生成的 JSONL 和采样时使用的 PyTorch 检查点一起传给更新脚本。

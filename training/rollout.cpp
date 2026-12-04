@@ -30,6 +30,11 @@ struct MoveDistribution {
     std::vector<double> logProbs;
 };
 
+struct PolicySnapshot {
+    std::string name;
+    PolicyNetwork policy;
+};
+
 struct Rollout {
     int action;
     double oldLogProb;
@@ -49,6 +54,63 @@ bool parseUnsigned(std::string_view text, std::uint32_t& value) {
     }
     value = parsed;
     return true;
+}
+
+// Return whether a policy version or snapshot name is safe to write to JSON.
+bool isPolicyName(std::string_view name) {
+    return !name.empty() &&
+           name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                  "0123456789._-") == std::string_view::npos;
+}
+
+// Load one named policy snapshot per nonblank line of the pool file.
+// Resolve relative weight paths beside the pool file. Reject duplicate names,
+// invalid weights, and an output path that would overwrite a pool input.
+std::vector<PolicySnapshot> readSnapshots(const std::filesystem::path& poolPath,
+                                         const std::filesystem::path& outputPath) {
+    std::error_code pathError;
+    if (std::filesystem::equivalent(outputPath, poolPath, pathError)) {
+        throw std::runtime_error("The output must differ from the snapshot pool file.");
+    }
+    std::ifstream pool(poolPath);
+    if (!pool) {
+        throw std::runtime_error("Could not open snapshot pool: " + poolPath.string());
+    }
+
+    std::vector<PolicySnapshot> snapshots;
+    std::string line;
+    std::size_t lineNumber = 0;
+    while (std::getline(pool, line)) {
+        ++lineNumber;
+        std::istringstream fields(line);
+        std::string name, weightsName;
+        if (!(fields >> name)) {
+            continue;
+        }
+        std::getline(fields >> std::ws, weightsName);
+        weightsName.erase(weightsName.find_last_not_of(" \t\r") + 1);
+        const bool duplicate = std::any_of(snapshots.begin(), snapshots.end(),
+            [&name](const PolicySnapshot& snapshot) { return snapshot.name == name; });
+        if (!isPolicyName(name) || weightsName.empty() || duplicate) {
+            throw std::runtime_error("Invalid snapshot entry on line " +
+                                     std::to_string(lineNumber) + " of " + poolPath.string());
+        }
+
+        const auto weightsPath = poolPath.parent_path() / weightsName;
+        if (std::filesystem::equivalent(outputPath, weightsPath, pathError)) {
+            throw std::runtime_error("The output must differ from the snapshot weight files.");
+        }
+        std::ifstream weights(weightsPath);
+        const auto policy = readPolicyNetwork(weights);
+        if (!policy) {
+            throw std::runtime_error("Could not load snapshot weights: " + weightsPath.string());
+        }
+        snapshots.push_back({name, *policy});
+    }
+    if (pool.bad() || snapshots.empty()) {
+        throw std::runtime_error("Expected a readable, nonempty snapshot pool.");
+    }
+    return snapshots;
 }
 
 // Read the selected starts from path and rebuild each position table.
@@ -116,7 +178,7 @@ MoveDistribution makeDistribution(const PolicyNetwork& policy, const GameState& 
 // Use the known die for the first move and fresh dice on subsequent turns.
 Rollout playRollout(GameState game, const std::vector<Move>& firstMoves,
                     MoveDistribution& firstDistribution, const PolicyNetwork& policy,
-                    std::string_view opponent, std::uint32_t diceSeed,
+                    std::string_view opponent, const PolicySnapshot* snapshot, std::uint32_t diceSeed,
                     std::uint32_t moveSeed) {
     std::mt19937 diceEngine(diceSeed);
     std::mt19937 moveEngine(moveSeed);
@@ -140,6 +202,8 @@ Rollout playRollout(GameState game, const std::vector<Move>& firstMoves,
         if (game.currentSide == policySide) {
             auto distribution = makeDistribution(policy, game, die, moves);
             move = moves[distribution.sample(moveEngine)];
+        } else if (snapshot) {
+            move = choosePolicyMove(snapshot->policy, game, die, moves);
         } else if (opponent == "search3") {
             move = chooseSearchMove(scoreSearchMoves(game, moves, 3));
         } else {
@@ -194,15 +258,19 @@ void writeGroup(std::ostream& output, std::size_t groupId, const StartPosition& 
 int main(int argc, char* argv[]) {
     std::uint32_t seed;
     std::uint32_t groupSize = 8;
+    std::uint32_t snapshotPercent = 0;
     const std::string_view version = argc > 3 ? argv[3] : "";
     const std::string_view opponent = argc > 7 ? argv[7] : "search3";
-    if (argc < 6 || argc > 8 || !parseUnsigned(argv[5], seed) ||
+    const bool useSnapshots = opponent == "snapshots";
+    const bool validOpponent = useSnapshots
+        ? argc == 10 && parseUnsigned(argv[8], snapshotPercent) && snapshotPercent <= 100
+        : argc <= 8 && (opponent == "search3" || opponent == "greedy");
+    if (argc < 6 || !validOpponent || !parseUnsigned(argv[5], seed) ||
         (argc > 6 && !parseUnsigned(argv[6], groupSize)) || groupSize == 0 ||
-        (opponent != "search3" && opponent != "greedy") || version.empty() ||
-        version.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                                  "0123456789._-") != std::string_view::npos) {
+        !isPolicyName(version)) {
         std::cerr << "Usage: Einstein-rollout.exe <positions> <weights> <policy-version> "
-                     "<output.jsonl> <seed> [group-size=8] [search3|greedy]\n"
+                     "<output.jsonl> <seed> [group-size=8] [opponent]\n"
+                  << "Opponent: search3 (default), greedy, or snapshots <percent 0-100> <pool-file>.\n"
                   << "Use letters, digits, dots, underscores or hyphens for policy-version.\n";
         return 1;
     }
@@ -219,6 +287,8 @@ int main(int argc, char* argv[]) {
             std::filesystem::equivalent(argv[4], argv[2], pathError)) {
             throw std::runtime_error("The output must differ from the positions and weights files.");
         }
+        const auto snapshots = useSnapshots ? readSnapshots(argv[9], argv[4])
+                                            : std::vector<PolicySnapshot>{};
         std::ofstream output(argv[4]);
         if (!output) {
             throw std::runtime_error(std::string("Could not open output: ") + argv[4]);
@@ -226,12 +296,25 @@ int main(int argc, char* argv[]) {
         output << std::setprecision(std::numeric_limits<double>::max_digits10);
 
         std::mt19937 seedEngine(seed);
+        // Keep opponent draws separate so paired experiments use the same run seeds.
+        std::seed_seq opponentSeed{seed, 1u};
+        std::mt19937 opponentEngine(opponentSeed);
+        std::bernoulli_distribution useSnapshot(snapshotPercent / 100.0);
         for (std::size_t groupId = 0; groupId < positions.size(); ++groupId) {
             const StartPosition& start = positions[groupId];
             const GameState& game = start.position.state;
             const int die = start.position.die;
             const auto moves = getLegalMoves(game, die);
             auto distribution = makeDistribution(*policy, game, die, moves);
+
+            // Draw one opponent per position and keep it for every continuation.
+            const PolicySnapshot* snapshot = nullptr;
+            std::string groupOpponent(useSnapshots ? "search3" : opponent);
+            if (useSnapshots && useSnapshot(opponentEngine)) {
+                std::uniform_int_distribution<std::size_t> pick(0, snapshots.size() - 1);
+                snapshot = &snapshots[pick(opponentEngine)];
+                groupOpponent = "snapshot:" + snapshot->name;
+            }
 
             // Use independent seed streams for the dice and policy draws in each run.
             std::vector<Rollout> rollouts;
@@ -240,9 +323,9 @@ int main(int argc, char* argv[]) {
                 const std::uint32_t diceSeed = seedEngine();
                 const std::uint32_t moveSeed = seedEngine();
                 rollouts.push_back(playRollout(game, moves, distribution, *policy,
-                                              opponent, diceSeed, moveSeed));
+                                              groupOpponent, snapshot, diceSeed, moveSeed));
             }
-            writeGroup(output, groupId, start, moves, version, opponent, rollouts);
+            writeGroup(output, groupId, start, moves, version, groupOpponent, rollouts);
             if (!output) {
                 throw std::runtime_error("Could not write output.");
             }

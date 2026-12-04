@@ -198,3 +198,115 @@ for ($i = 0; $i -lt $models.Count; $i++) {
     }
 }
 ```
+
+## 6.4.3 固定 search3 对手训练
+
+从 6.3.5 的监督学习基线开始，以 `search3` 为固定对手训练 5 轮。用 6.3.2 v2 训练集和种子 `64301` 抽取 96 个起始局面，红蓝双方在开局、中盘、残局各 16 个。各轮复用这批局面，用种子 `64311–64315` 重新生成续弈。每个局面续弈 8 次，每轮做 2 次全批量 Adam 更新，学习率 `1e-4`，裁剪宽度 `0.2`。每轮输出的检查点含 Adam 状态，下一轮从该检查点继续。
+
+### 续弈与更新
+
+各轮胜负组的百分比以 96 组为分母。参与更新的组需要有胜有负，并且起始局面至少有两个合法走法。续弈耗时包含 C++ 程序启动和写出数据，整轮耗时还包含训练与导出权重。
+
+| 轮次 | 续弈数 | 模拟步数 | 续弈耗时 / 秒 | 整轮耗时 / 秒 | 全胜 | 全负 | 胜负混合 | 参与更新 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 768 | 7,847 | 2.90 | 24.30 | 3（3.1%） | 17（17.7%） | 76（79.2%） | 75 |
+| 2 | 768 | 7,775 | 2.65 | 17.93 | 1（1.0%） | 12（12.5%） | 83（86.5%） | 82 |
+| 3 | 768 | 7,636 | 2.64 | 17.14 | 2（2.1%） | 9（9.4%） | 85（88.5%） | 84 |
+| 4 | 768 | 7,747 | 2.58 | 17.08 | 3（3.1%） | 13（13.5%） | 80（83.3%） | 79 |
+| 5 | 768 | 7,666 | 2.66 | 19.82 | 2（2.1%） | 14（14.6%） | 80（83.3%） | 79 |
+
+总计 3,840 次续弈、38,671 步模拟、10 次 Adam 更新。五轮首次更新前，新旧首步概率比率偏离 1 的最大绝对值为 `2.03e-6`。
+
+| 轮次 | 只采到 1 种首步 | 2 种 | 3 种 | 4 种及以上 | 重复采到同一首步且有不同胜负的组 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4 | 23 | 68 | 1 | 70 |
+| 2 | 2 | 24 | 69 | 1 | 79 |
+| 3 | 2 | 21 | 72 | 1 | 77 |
+| 4 | 3 | 26 | 66 | 1 | 77 |
+| 5 | 2 | 27 | 66 | 1 | 73 |
+
+480 组中，467 组（97.3%）采到了至少两种首步，376 组（78.3%）出现同一首步对应不同胜负。现有组大小已经覆盖多种首步，但单次终局奖励仍受后续随机性影响。下一阶段可保留每组 8 次作为对照。若只增加一项采样预算，优先扩大起始局面的覆盖，再单独比较增加每组续弈数的效果。
+
+### 换色评测
+
+训练前指定第 5 轮作为固定对手版本，保存了 [PyTorch 检查点](../models/grpo-fixed-search3.pt) 和 [C++ 推理权重](../models/grpo-fixed-search3.txt)。评测种子为 `64321` 和 `64322`。每个种子下，每组配对红蓝各打 100 局。下表按左侧策略计胜，种子列分别给出执红／执蓝的胜场。五组配对共 2,000 局。
+
+| 左侧策略 | 对手 | 64321 红／蓝 | 64322 红／蓝 | 合计 | 胜率 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 固定对手 GRPO | 监督基线 | 56／46 | 59／46 | 207/400 | 51.75% |
+| 固定对手 GRPO | `greedy` | 55／54 | 59／48 | 216/400 | 54.00% |
+| 监督基线 | `greedy` | 53／54 | 58／45 | 210/400 | 52.50% |
+| 固定对手 GRPO | `search3` | 45／41 | 53／38 | 177/400 | 44.25% |
+| 监督基线 | `search3` | 41／37 | 55／34 | 167/400 | 41.75% |
+
+与监督基线相比，本轮 GRPO 对 `greedy` 多赢 6 局，对 `search3` 多赢 10 局。两组种子下的合计结果方向一致，但差距较小，稳定的棋力提升仍需更多独立种子验证。
+
+### 复现命令
+
+在项目根目录运行。`$train` 指向用于训练监督基线的 v2 训练集。原实验的 `config.json`、每轮的 `round.json`、逐组 `groups.json`、日志与检查点位于 `build/6.4.3-fixed-search3/`。
+
+```powershell
+$python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
+$train = '..\Einstein-chess-ai\build\6.3.2-pilot-v2\einstein-6.3.2-pilot-v2-train.jsonl'
+$out = '.\build\6.4.3-repro'
+.\build.ps1 -Rollout
+.\build.ps1 -Match
+& $python -B .\training\select-rollout-positions.py $train "$out\positions.txt" --groups 96 --seed 64301
+if ($LASTEXITCODE -ne 0) { throw 'Position selection failed.' }
+$checkpoint = '.\models\supervised-baseline.pt'
+$weights = "$out\supervised-baseline.txt"
+$version = 'supervised-baseline'
+& $python -B .\training\export-policy.py $checkpoint --output $weights
+if ($LASTEXITCODE -ne 0) { throw 'Baseline export failed.' }
+
+foreach ($round in 1..5) {
+    $dir = "$out\round-{0:D2}" -f $round
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    .\build\Einstein-rollout.exe "$out\positions.txt" $weights $version "$dir\rollouts.jsonl" (64310 + $round) 8 search3
+    if ($LASTEXITCODE -ne 0) { throw 'Rollout failed.' }
+    & $python -B .\training\train-grpo.py "$dir\rollouts.jsonl" $checkpoint --output "$dir\policy.pt" --steps 2 --learning-rate 1e-4 --clip 0.2
+    if ($LASTEXITCODE -ne 0) { throw 'Update failed.' }
+    $checkpoint = "$dir\policy.pt"
+    $weights = "$dir\policy.txt"
+    $version = 'grpo-fixed-search3-r{0:D2}' -f $round
+    & $python -B .\training\export-policy.py $checkpoint --output $weights
+    if ($LASTEXITCODE -ne 0) { throw 'Policy export failed.' }
+}
+
+$grpo = "policy=$weights"
+$baseline = 'policy=models/supervised-baseline.txt'
+foreach ($seed in 64321, 64322) {
+    foreach ($opponent in $baseline, 'greedy', 'search3') {
+        .\build\Einstein-match.exe $grpo $opponent 100 $seed
+    }
+    foreach ($opponent in 'greedy', 'search3') {
+        .\build\Einstein-match.exe $baseline $opponent 100 $seed
+    }
+}
+```
+
+## 6.4.4 策略快照对手试跑
+
+两组均从 6.3.5 的监督基线出发，用种子 `64401` 从 v2 训练集抽取同一批 24 个起始局面。每组跑 3 轮，每轮每局面续弈 8 次，种子分别为 `64411–64413`。每轮做 2 次 Adam 更新，学习率 `1e-4`，裁剪宽度 `0.2`。两组逐条复用起始局面及骰子、走法种子。固定组只用 `search3`。混合组每个局面有 50% 的概率抽快照，先放入监督基线，随后保留它，并加入已完成的前一轮快照。第三轮池中有监督基线、第一轮和第二轮快照。
+
+固定组与混合组各生成 **576 次续弈**，分别模拟 5,930 和 5,787 步。混合组三轮抽到快照的局面组数分别为 13、13、15，合计 41/72。同配置复跑第三轮的 JSONL 逐字节一致。将第一轮快照概率设为 0% 时，输出与固定组第一轮逐字节一致。
+
+| 训练组 | 实际对手 | 局面组数 | 续弈胜局 | 全胜组 | 全负组 | 混合胜负组 | 参与更新的组 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 固定 | `search3` | 72 | 166/576 | 0 | 15 | 57 | 57/72（79.2%） |
+| 混合 | `search3` | 31 | 65/248 | 0 | 7 | 24 | 24/31（77.4%） |
+| 混合 | 监督基线快照 | 22 | 58/176 | 2 | 4 | 16 | 16/22（72.7%） |
+| 混合 | 第一轮快照 | 12 | 40/96 | 0 | 2 | 10 | 10/12（83.3%） |
+| 混合 | 第二轮快照 | 7 | 30/56 | 2 | 0 | 5 | 5/7（71.4%） |
+
+用两组第三轮权重做换色评测。种子 `64421`、`64422` 各打 32 局红方、32 局蓝方，每组配对共 128 局。下表按左侧策略计胜，种子列分别给出执红／执蓝的胜场。
+
+| 左侧策略 | 对手 | 64421 红／蓝 | 64422 红／蓝 | 合计胜率 |
+| --- | --- | ---: | ---: | ---: |
+| 混合对手 GRPO | 固定对手 GRPO | 22／12 | 13／18 | 50.78%（65/128） |
+| 混合对手 GRPO | 监督基线 | 22／13 | 13／19 | 52.34%（67/128） |
+| 固定对手 GRPO | 监督基线 | 21／12 | 13／19 | 50.78%（65/128） |
+| 混合对手 GRPO | `search3` | 14／11 | 9／16 | 39.06%（50/128） |
+| 固定对手 GRPO | `search3` | 14／11 | 11／16 | 40.63%（52/128） |
+
+两组直接交手相差两局，对监督基线和 `search3` 的比较也各只差两局，方向相反。此次规模足以验证对手抽样、续弈、更新和评测流程，棋力收益尚无明确证据。试跑配置、池文件、日志和检查点保存在 `build/6.4.4-snapshot-pilot/`，使用本地 `build/run-snapshot-pilot.py` 运行。
