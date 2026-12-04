@@ -1,22 +1,10 @@
 #include "sample.h"
 
 #include <cstddef>
-#include <cstdlib>
 #include <limits>
 #include <ostream>
 
 namespace {
-
-// Encode a legal move as a piece number and a direction in the range 0 to 17.
-// Horizontal, vertical, and diagonal moves have offsets 0, 1, and 2.
-int actionId(const GameState& game, const Move& move) {
-    const int piece = std::abs(game.board[move.from.row][move.from.col]);
-    int direction = 0;
-    if (move.from.row != move.to.row) {
-        direction = move.from.col == move.to.col ? 1 : 2;
-    }
-    return (piece - 1) * 3 + direction;
-}
 
 // Write count integers from values as a JSON array to output.
 void writeArray(std::ostream& output, const int* values, std::size_t count) {
@@ -40,7 +28,7 @@ void writeTrainingSample(std::ostream& output, std::uint32_t gameId,
     std::vector<int> legalActions;
     std::vector<int> immediateWinActions;
     for (const ScoredMove& candidate : scores) {
-        const int action = actionId(game, candidate.move);
+        const int action = getMoveActionId(game, candidate.move);
         legalActions.push_back(action);
         if (candidate.winsImmediately) {
             immediateWinActions.push_back(action);

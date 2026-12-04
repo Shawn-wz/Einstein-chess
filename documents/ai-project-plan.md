@@ -42,7 +42,7 @@ C++ 负责棋规、搜索、样本生成和对局。Python 负责构造监督标
 
 ### 6.3.4 接入 C++ 对局工具
 
-- 将 MLP 的权重和偏置导出为文本。用 C++ 实现线性层和 ReLU，复用 `getLegalMoves`，从合法动作中选得分最高的一步。在 `match.cpp` 中增加 `policy` 策略。
+- 将 MLP 的权重和偏置导出为文本。用 C++ 实现线性层和 ReLU，复用 `getLegalMoves`，从合法动作中选得分最高的一步。在 `match.cpp` 中增加 `policy` 策略，双方均可独立指定权重。复现命令见 [development-notes.md](development-notes.md#在-c-对局工具中使用策略-mlp)。
 - **验收**　对同一批固定局面核对 Python 和 C++ 的输入编码、输出分数和最终走法。C++ 对局工具加载权重后可以独立运行。
 
 ### 6.3.5 评估并保存监督学习基线

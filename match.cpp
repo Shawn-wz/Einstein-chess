@@ -9,6 +9,7 @@
 #include <numeric>
 #include <optional>
 #include <random>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -16,18 +17,20 @@
 
 #include "ai.h"
 #include "game.h"
+#include "policy.h"
 #include "training/sample.h"
 
 namespace {
 
 constexpr std::uint32_t SAMPLE_DEPTH = 3;
 
-enum class StrategyKind { Random, Greedy, Search };
+enum class StrategyKind { Random, Greedy, Search, Policy };
 
-// Store the kind of strategy and its depth for fixed-depth search.
+// Store the strategy and its search depth or loaded policy, when applicable.
 struct Strategy {
     StrategyKind kind;
     std::uint32_t depth = 0;
+    std::optional<PolicyNetwork> policy = std::nullopt;
 };
 
 // Accumulate wins, move counts, and decision times for one color.
@@ -53,13 +56,30 @@ bool parseUnsigned(std::string_view text, std::uint32_t& value) {
 }
 
 // Parse a strategy name from a command-line argument.
-// Return the strategy, including the depth in search<N>, or std::nullopt.
+// Return a ready-to-use strategy, or std::nullopt. Report policy file errors
+// to stderr.
 std::optional<Strategy> parseStrategy(std::string_view name) {
     if (name == "random") {
         return Strategy{StrategyKind::Random};
     }
     if (name == "greedy") {
         return Strategy{StrategyKind::Greedy};
+    }
+    constexpr std::string_view policyPrefix = "policy=";
+    if (name == "policy" || name.substr(0, policyPrefix.size()) == policyPrefix) {
+        const std::string path{name == "policy" ? "build/6.3.4/policy-soft-unmasked.txt"
+                                               : name.substr(policyPrefix.size())};
+        std::ifstream input(path);
+        if (!input) {
+            std::cerr << "Could not open policy weights: " << path << '\n';
+            return std::nullopt;
+        }
+        auto policy = readPolicyNetwork(input);
+        if (!policy) {
+            std::cerr << "Invalid policy weights: " << path << '\n';
+            return std::nullopt;
+        }
+        return Strategy{StrategyKind::Policy, 0, std::move(policy)};
     }
     constexpr std::string_view searchPrefix = "search";
     std::uint32_t depth;
@@ -73,7 +93,7 @@ std::optional<Strategy> parseStrategy(std::string_view name) {
 // Choose a move using the configured strategy and the nonempty legal list.
 // Return the selected move, advancing moveEngine for the random strategy.
 // If sampleScores is supplied and search uses SAMPLE_DEPTH, store its scores there.
-Move chooseMove(Strategy strategy, const GameState& game,
+Move chooseMove(const Strategy& strategy, const GameState& game, int die,
                 const std::vector<Move>& moves, std::mt19937& moveEngine,
                 std::vector<ScoredMove>* sampleScores) {
     if (strategy.kind == StrategyKind::Search) {
@@ -87,13 +107,16 @@ Move chooseMove(Strategy strategy, const GameState& game,
     if (strategy.kind == StrategyKind::Greedy) {
         return chooseGreedyMove(game, moves);
     }
+    if (strategy.kind == StrategyKind::Policy) {
+        return choosePolicyMove(*strategy.policy, game, die, moves);
+    }
     return chooseRandomMove(moves, moveEngine);
 }
 
 // Play one game from the supplied starting state.
 // Add each side's moves and decision times to stats and credit the winner.
 // If samples is supplied, write each position before its move using gameId.
-void playGame(GameState game, Strategy red, Strategy blue,
+void playGame(GameState game, const Strategy& red, const Strategy& blue,
               std::uint32_t diceSeed, std::uint32_t moveSeed, MatchStats& stats,
               std::uint32_t gameId, std::ostream* samples) {
     using Clock = std::chrono::steady_clock;
@@ -104,7 +127,7 @@ void playGame(GameState game, Strategy red, Strategy blue,
 
     while (true) {
         const bool redTurn = game.currentSide == RED;
-        const Strategy strategy = redTurn ? red : blue;
+        const Strategy& strategy = redTurn ? red : blue;
         SideStats& side = redTurn ? stats.red : stats.blue;
         const int die = rollDie(diceEngine);
         const std::vector<Move> moves = getLegalMoves(game, die);
@@ -112,7 +135,7 @@ void playGame(GameState game, Strategy red, Strategy blue,
         // Time the strategy call between move generation and execution.
         std::vector<ScoredMove> sampleScores;
         const auto start = Clock::now();
-        const Move move = chooseMove(strategy, game, moves, moveEngine,
+        const Move move = chooseMove(strategy, game, die, moves, moveEngine,
                                      samples ? &sampleScores : nullptr);
         const auto elapsed = Clock::now() - start;
         const double micros =
@@ -142,7 +165,7 @@ void playGame(GameState game, Strategy red, Strategy blue,
 // Return the combined statistics for each side. Reusing seed generates the
 // same openings and per-game seeds for the swapped assignment.
 // If samples is supplied, write each game's samples starting at firstGameId.
-MatchStats runMatch(Strategy red, Strategy blue, std::uint32_t games,
+MatchStats runMatch(const Strategy& red, const Strategy& blue, std::uint32_t games,
                     std::uint32_t seed, std::uint32_t firstGameId,
                     std::ostream* samples) {
     std::mt19937 setupEngine(seed);
@@ -197,7 +220,8 @@ int main(int argc, char* argv[]) {
         std::cerr << "Usage: Einstein-match.exe <red> <blue> "
                      "<games-per-assignment> <seed> "
                      "[--export <jsonl-path> <first-game-id>]\n"
-                  << "Strategies: random, greedy, search<N> (e.g. search3).\n"
+                  << "Strategies: random, greedy, search<N> (e.g. search3), "
+                     "policy, policy=<weights-path>.\n"
                   << "Seed: 0-4294967295.\n";
         return 1;
     }

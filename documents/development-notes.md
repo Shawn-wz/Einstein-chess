@@ -42,6 +42,7 @@
 | `game.h`、`game.cpp` | 棋盘与走法的数据定义、游戏规则和状态更新 |
 | `ai.h`、`ai.cpp` | 电脑选步策略和局面评分 |
 | `match.cpp` | 电脑策略自动对局和统计 |
+| `policy.h`、`policy.cpp` | 读取策略 MLP 权重、编码局面并选步 |
 | [tests/search.cpp](../tests/search.cpp) | 手工核对单个局面的各候选走法分数 |
 | `training/` | 导出、读取训练样本并训练策略网络 |
 | `save.h`、`save.cpp` | 本地对局状态、纯文本存盘和读盘 |
@@ -160,6 +161,22 @@ $python = "$env:USERPROFILE\anaconda3\envs\einstein-ai\python.exe"
 - 输入先统一为当前行动方视角。蓝方行动时把双方棋子位置一起旋转 180°。按己方 1–6 号、对方 1–6 号的顺序，为每枚棋子记录存活位、行除以 4、列除以 4，再接六维骰点 one-hot。被吃掉的棋子对应三个零。
 - 默认用 `soft` 标签、温度 `1.0`、批大小 `32`、Adam 学习率 `0.001`、随机种子 `42`，训练 50 轮。默认在 18 个动作上计算交叉熵，`--mask-training` 将归一化范围缩到合法动作。两种模式在验证时都只从合法动作中选步。
 - 默认把最后一轮模型存为 `build/6.3.3/policy-<mode>-<masked或unmasked>.pt`。检查点保存 `model_state_dict`、模型结构和输入编码、训练设置及验证指标。可用 `--output` 改存放位置，用 `--train` 和 `--validation` 指定其他数据。用 `--help` 查看全部参数。
+
+### 在 C++ 对局工具中使用策略 MLP
+
+在项目根目录导出权重并重新编译。下面的 `$python` 沿用训练部分的解释器。
+
+```powershell
+& $python -B .\training\export-policy.py .\build\6.3.3\policy-soft-unmasked.pt
+& $python -B .\training\export-policy.py .\build\6.3.3\policy-soft-masked.pt
+.\build.ps1 -Match
+.\build\Einstein-match.exe policy greedy 5 63401
+.\build\Einstein-match.exe "policy=build/6.3.4/policy-soft-masked.txt" policy 5 63401
+```
+
+- 导出器从检查点读取 `model_state_dict`，默认把文本权重放在 `build/6.3.4/`，也可以用 `--output` 指定位置。v1 对应当前 C++ 实现的 `42 → 32 → 32 → 18` ReLU MLP。文件以 `einstein-policy-v1 42 32 32 18` 开头，每个线性层依次存按输出单元排列的权重和一行偏置。
+- 两个策略参数都接受 `policy` 或 `policy=<权重路径>`。前者默认读当前工作目录下的 `build/6.3.4/policy-soft-unmasked.txt`。后者可以为双方指定不同模型，含空格时给整个参数加引号。权重在开赛前读取，换色时模型随策略交换。
+- C++ 运行时可直接用可执行文件和文本权重。已掷出的骰点用于编码和生成合法走法。模型给 18 个动作打分，程序只比较合法动作的分数，同分取编号较小的一步。`--export` 仍为导出的局面附上 `search3` 教师分数。
 
 ## Git 分支
 

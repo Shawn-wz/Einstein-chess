@@ -18,7 +18,7 @@ if (($Match -and $Search) -or ($Sample -and ($Match -or $Search))) {
 }
 if ($Match) {
     $program = 'Einstein-match'
-    $sources = @('match.cpp', 'game.cpp', 'ai.cpp', 'training/sample.cpp')
+    $sources = @('match.cpp', 'game.cpp', 'ai.cpp', 'policy.cpp', 'training/sample.cpp')
     $flags += '-I.'
 } elseif ($Search) {
     $program = 'Einstein-search'
