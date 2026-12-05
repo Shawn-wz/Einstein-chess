@@ -56,7 +56,7 @@
 | `training/` | 导出、读取训练样本并训练策略或价值网络 |
 | `models/` | 保存选定的模型检查点与 C++ 推理权重 |
 | `build.ps1` | 默认编译终端版，可选 `-Gui`、`-Match`、`-Search`、`-Sample` 或 `-Rollout` |
-| `README.md` | 暂时留空，开发说明记在本文档中 |
+| [`README.md`](../README.md) | 项目简介、快速开始和文档索引 |
 | `guideline.md`、`rules.md` | 中文进度大纲和棋局规则，各自按需维护 |
 | [experiment-results.md](experiment-results.md) | 对局评测设置、复现命令和实验结果 |
 | `build/` | 需要集中存放可执行文件等编译产物时使用 |
