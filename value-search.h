@@ -25,3 +25,12 @@ ValueSearchResult searchValueMoves(const GameState& game, const std::vector<Move
                                    const ValueNetwork& network,
                                    std::chrono::milliseconds timeLimit,
                                    std::uint32_t maxDepth = VALUE_SEARCH_MAX_DEPTH);
+
+// Run the same timed search with the hand-written static evaluation at
+// nonterminal leaves. Scores use that evaluation's scale (roughly -60 to 60)
+// instead of [-100, 100], so compare them only within one run. Compare this
+// strategy against searchValueMoves to hold the engine constant and vary only
+// the leaf evaluation.
+ValueSearchResult searchHandMoves(const GameState& game, const std::vector<Move>& moves,
+                                  std::chrono::milliseconds timeLimit,
+                                  std::uint32_t maxDepth = VALUE_SEARCH_MAX_DEPTH);

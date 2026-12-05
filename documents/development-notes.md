@@ -227,7 +227,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsonc
 .\build\Einstein-match.exe greedy random 1000 42
 ```
 
-四个参数依次是第一轮的红方策略、蓝方策略、每种红蓝分配的局数、随机种子。`search3` 表示固定深度 3，也可使用 `random`、`greedy`、`policy` 或上文的价值搜索策略。种子范围为 0 到 4294967295。示例中两种策略交换红蓝各打 1000 局，共 2000 局。每对对局使用相同的开局和骰点序列，骰点和随机策略的选步使用各自的随机数引擎。限时选步会随运行环境浮动。
+四个参数依次是第一轮的红方策略、蓝方策略、每种红蓝分配的局数、随机种子。`search3` 表示固定深度 3，使用 `random`、`greedy`、`policy`、`searchN` 或下文的价值搜索与手写评分限时搜索（`value-time<ms>=<权重路径>`、`hand-time<ms>`）。种子范围为 0 到 4294967295。示例中两种策略交换红蓝各打 1000 局，共 2000 局。每对对局使用相同的开局和骰点序列，骰点和随机策略的选步使用各自的随机数引擎。限时选步会随运行环境浮动。
 
 工具分别报告两种红蓝分配的胜场、胜率、选步次数、平均和最大单步耗时。计时从合法走法生成后开始，到策略返回走法时结束。
 
@@ -239,6 +239,14 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsonc
 .\build.ps1 -Match
 .\build\Einstein-match.exe search3 greedy 5 42 --log-games .\build\search3-greedy.csv
 ```
+
+追加 `--log-moves <csv-path>` 后，工具为每次选步写一行 CSV，列为对局编号、阵营、步序号（从 1 开始）、骰点、本次选步耗时（微秒）、完成深度、是否因预算用完而停止加深（`1` 或 `0`）和是否使用了后备走法（`1` 或 `0`）。非限时策略的深度列写 `0`。两种日志可以同时启用，文件在每次运行时覆盖。
+
+```powershell
+.\build\Einstein-match.exe 'value-time50=models/value-selfplay-v1.txt' 'hand-time50' 100 67301 --log-games .\build\teacher-games.csv --log-moves .\build\teacher-moves.csv
+```
+
+`hand-time<ms>` 使用与 `value-time<ms>` 相同的迭代加深和截止时间，只把非终局叶子的评估换回手写评分。它的分值尺度不是 `[-100, 100]`，只应在同一次运行内比较。两个策略共用同一份搜索代码，因此可以只改变叶点评估来对照棋力。
 
 ### 固定深度 Expectiminimax
 

@@ -93,6 +93,27 @@ struct Evaluation {
     bool solved; // Every line used here reached a terminal position.
 };
 
+// Score a compact board with the hand-written evaluation used by fixed-depth
+// search: each piece is worth 6 plus its remaining diagonal distance to the
+// goal corner, and the result is the moving color's total minus its opponent's.
+double handScore(const SearchBoard& board, int color) {
+    constexpr int PIECE_VALUE = 6;
+    int score = 0;
+    for (int slot = 0; slot < SLOTS; ++slot) {
+        const int square = board.positions[slot];
+        if (square == CAPTURED) {
+            continue;
+        }
+        const int side = slot / PIECES_PER_SIDE;
+        const int goal = side == 0 ? LAST : 0;
+        const int distance = std::max(std::abs(goal - square / BOARD_SIZE),
+                                      std::abs(goal - square % BOARD_SIZE));
+        const int value = PIECE_VALUE + LAST - distance;
+        score += side == color ? value : -value;
+    }
+    return score;
+}
+
 struct CacheEntry {
     std::uint64_t key = 0;
     std::uint32_t depth = VALUE_SEARCH_MAX_DEPTH + 1;
@@ -100,9 +121,18 @@ struct CacheEntry {
 };
 
 struct Search {
-    const ValueNetwork& network;
+    const ValueNetwork* network;
     SearchClock::time_point deadline;
     std::vector<CacheEntry> cache;
+
+    // Score a nonterminal leaf for the side to move with the configured
+    // evaluation: the value network, or the hand-written board score.
+    double leafScore(const SearchBoard& board, int color) const {
+        if (network) {
+            return WIN * predictValue(*network, encodeSearchBoard(board, color));
+        }
+        return handScore(board, color);
+    }
 
     // Score a child from the mover's perspective, or report an interruption.
     std::optional<Evaluation> afterMove(const SearchBoard& board, int from, int to,
@@ -136,7 +166,7 @@ struct Search {
         }
 
         if (depth == 0) {
-            const double score = WIN * predictValue(network, encodeSearchBoard(board, color));
+            const double score = leafScore(board, color);
             entry = {key, depth, {score, false}};
             return entry.value;
         }
@@ -213,13 +243,13 @@ struct RootMove {
     bool wins;
 };
 
-} // namespace
-
 // Deepen one ply at a time until the deadline, a solved root, or the depth cap.
-ValueSearchResult searchValueMoves(const GameState& game, const std::vector<Move>& moves,
-                                   const ValueNetwork& network,
-                                   std::chrono::milliseconds timeLimit,
-                                   std::uint32_t maxDepth) {
+// Share the iteration code between the network and the hand-written leaf
+// scores; a null network selects the hand-written evaluation.
+ValueSearchResult runSearch(const GameState& game, const std::vector<Move>& moves,
+                            const ValueNetwork* network,
+                            std::chrono::milliseconds timeLimit,
+                            std::uint32_t maxDepth) {
     const auto deadline = SearchClock::now() + timeLimit;
     ValueSearchResult result{moves.front(), {}};
     const SearchBoard board = makeSearchBoard(game);
@@ -277,4 +307,19 @@ ValueSearchResult searchValueMoves(const GameState& game, const std::vector<Move
         }
     }
     return result;
+}
+
+} // namespace
+
+ValueSearchResult searchValueMoves(const GameState& game, const std::vector<Move>& moves,
+                                   const ValueNetwork& network,
+                                   std::chrono::milliseconds timeLimit,
+                                   std::uint32_t maxDepth) {
+    return runSearch(game, moves, &network, timeLimit, maxDepth);
+}
+
+ValueSearchResult searchHandMoves(const GameState& game, const std::vector<Move>& moves,
+                                  std::chrono::milliseconds timeLimit,
+                                  std::uint32_t maxDepth) {
+    return runSearch(game, moves, nullptr, timeLimit, maxDepth);
 }
