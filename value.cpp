@@ -35,9 +35,13 @@ std::optional<ValueNetwork> readValueNetwork(std::istream& input) {
     return network;
 }
 
-// Run the value MLP and convert its win logit to an expected outcome in [-1, 1].
+// Encode the current player's position and evaluate it with the value MLP.
 double predictValue(const ValueNetwork& network, const GameState& game) {
-    const auto features = encodePieceCoordinates(game);
+    return predictValue(network, encodePieceCoordinates(game));
+}
+
+// Run the value MLP and convert its win logit to an expected outcome in [-1, 1].
+double predictValue(const ValueNetwork& network, const PieceCoordinates& features) {
     std::array<float, FIRST_UNITS> first{};
     std::array<float, SECOND_UNITS> second{};
     float logit;

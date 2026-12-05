@@ -57,7 +57,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 .\build\Einstein-match.exe search3 greedy 100 42
 ```
 
-示例用随机种子 `42` 让 `search3` 和贪心策略交换红蓝各打 100 局，共 200 局。工具输出两种阵营分配下的胜率和选步耗时，也能加载文本权重评测策略模型和价值模型。见 [AI 研究总结](documents/ai-research-summary.md) 和 [实验记录](documents/experiment-results.md)。
+示例用随机种子 `42` 让 `search3` 和贪心策略交换红蓝各打 100 局，共 200 局。工具输出两种阵营分配下的胜率和选步耗时，也能加载文本权重评测策略模型和价值模型；加 `--log-games` 可写出逐局记录。现有算法的完整循环赛见[实验记录 6.7 节](documents/experiment-results.md#67-现有算法循环赛)，阶段结论见 [AI 研究总结](documents/ai-research-summary.md)。
 
 ## 代码与文档
 

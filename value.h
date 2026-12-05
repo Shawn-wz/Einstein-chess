@@ -19,3 +19,7 @@ std::optional<ValueNetwork> readValueNetwork(std::istream& input);
 // Evaluate a nonterminal board before the current player rolls.
 // Return twice the current player's predicted win probability minus one.
 double predictValue(const ValueNetwork& network, const GameState& game);
+
+// Evaluate already encoded piece coordinates with the same value model.
+// Return the expected outcome in [-1, 1] for the side represented first.
+double predictValue(const ValueNetwork& network, const PieceCoordinates& features);
