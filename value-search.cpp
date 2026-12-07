@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <numeric>
 #include <optional>
 
 namespace {
@@ -14,6 +15,7 @@ constexpr int SLOTS = 2 * PIECES_PER_SIDE;
 constexpr int EMPTY = -1;
 constexpr int CAPTURED = 31;
 constexpr double WIN = 100.0;
+constexpr double CUTOFF_MARGIN = 1e-9;
 constexpr std::size_t CACHE_SIZE = 1 << 16;
 static_assert(SQUARES <= CAPTURED && SLOTS * 5 < 64);
 
@@ -91,7 +93,49 @@ PieceCoordinates encodeSearchBoard(const SearchBoard& board, int color) {
 struct Evaluation {
     double score;
     bool solved; // Every line used here reached a terminal position.
+    bool lowerBound = false;
 };
+
+using PieceScores = std::array<double, PIECES_PER_SIDE>;
+using DiceChoices = std::array<std::array<int, 2>, PIECES_PER_SIDE>;
+
+struct RollOrdering {
+    // Store destination + 1 so zero denotes a missing hint.
+    std::array<int, PIECES_PER_SIDE> bestDestinations{};
+    double cutoff = WIN;
+};
+
+// Return the chance value (or a lower bound) for the supplied per-piece scores.
+double rollAverage(const DiceChoices& choices, const PieceScores& bestByPiece) {
+    double total = 0.0;
+    for (const auto& pieces : choices) {
+        double best = -WIN;
+        for (int piece : pieces) {
+            if (piece != EMPTY) {
+                best = std::max(best, bestByPiece[piece]);
+            }
+        }
+        total += best;
+    }
+    return total / PIECES_PER_SIDE;
+}
+
+// Return the first winning destination, or EMPTY when none wins immediately.
+int winningDestination(const SearchBoard& board, int color,
+                       const std::array<int, 3>& destinations) {
+    const int goal = color == 0 ? SQUARES - 1 : 0;
+    for (int to : destinations) {
+        if (to == EMPTY) {
+            continue;
+        }
+        const int captured = board.cells[to];
+        if (to == goal || (board.alive[1 - color] == 1 && captured != EMPTY &&
+                           captured / PIECES_PER_SIDE != color)) {
+            return to;
+        }
+    }
+    return EMPTY;
+}
 
 // Score a compact board with the hand-written evaluation used by fixed-depth
 // search: each piece is worth 6 plus its remaining diagonal distance to the
@@ -124,6 +168,7 @@ struct Search {
     const ValueNetwork* network;
     SearchClock::time_point deadline;
     std::vector<CacheEntry> cache;
+    bool moveOnly;
 
     // Score a nonterminal leaf for the side to move with the configured
     // evaluation: the value network, or the hand-written board score.
@@ -139,7 +184,7 @@ struct Search {
                                         int color, std::uint32_t depth) {
         SearchBoard next = board;
         playSearchMove(next, from, to);
-        if (wonAfterMove(next, color, to)) {
+        if (!moveOnly && wonAfterMove(next, color, to)) {
             return Evaluation{WIN, true};
         }
         auto value = beforeRoll(next, 1 - color, depth);
@@ -152,7 +197,7 @@ struct Search {
     // Score a pre-roll board for its moving player at the given remaining depth.
     // Cache only complete evaluations, and reuse them only at the same depth.
     std::optional<Evaluation> beforeRoll(const SearchBoard& board, int color,
-                                         std::uint32_t depth) {
+                                         std::uint32_t depth, RollOrdering* ordering = nullptr) {
         if (SearchClock::now() >= deadline) {
             return std::nullopt;
         }
@@ -170,32 +215,79 @@ struct Search {
             entry = {key, depth, {score, false}};
             return entry.value;
         }
-        const auto value = expandRolls(board, color, depth);
-        if (value) {
+        const auto value = expandRolls(board, color, depth, ordering);
+        if (value && !value->lowerBound) {
             entry = {key, depth, *value};
         }
         return value;
     }
 
     // Reuse each surviving piece's best move for all dice that allow that piece.
+    // At a root child, return early when the partial average exceeds the cutoff.
     std::optional<Evaluation> expandRolls(const SearchBoard& board, int color,
-                                          std::uint32_t depth) {
+                                          std::uint32_t depth, RollOrdering* ordering) {
         const int offset = color * PIECES_PER_SIDE;
         const int step = color == 0 ? 1 : -1;
         const int edge = color == 0 ? LAST : 0;
-        std::array<double, PIECES_PER_SIDE> bestByPiece;
+        const auto choices = diceChoices(board, offset);
+        PieceScores bestByPiece;
         bestByPiece.fill(-WIN);
+        std::array<int, PIECES_PER_SIDE> pieceOrder;
+        std::iota(pieceOrder.begin(), pieceOrder.end(), 0);
+        if (ordering) {
+            std::array<int, PIECES_PER_SIDE> coverage{};
+            for (const auto& pieces : choices) {
+                for (int piece : pieces) {
+                    if (piece != EMPTY) {
+                        ++coverage[piece];
+                    }
+                }
+            }
+            std::sort(pieceOrder.begin(), pieceOrder.end(), [&](int a, int b) {
+                return coverage[a] == coverage[b] ? a < b : coverage[a] > coverage[b];
+            });
+        }
+
         bool solved = true;
-        for (int piece = 0; piece < PIECES_PER_SIDE; ++piece) {
+        for (int piece : pieceOrder) {
             const int from = board.positions[offset + piece];
             if (from == CAPTURED) {
                 continue;
             }
             const bool horizontal = from % BOARD_SIZE != edge;
             const bool vertical = from / BOARD_SIZE != edge;
-            const int destinations[] = {horizontal ? from + step : EMPTY,
-                                        vertical ? from + step * BOARD_SIZE : EMPTY,
-                                        horizontal && vertical ? from + step * (BOARD_SIZE + 1) : EMPTY};
+            const int diagonal = horizontal && vertical ? from + step * (BOARD_SIZE + 1) : EMPTY;
+            std::array<int, 3> destinations{horizontal ? from + step : EMPTY,
+                                             vertical ? from + step * BOARD_SIZE : EMPTY,
+                                             diagonal};
+            const int win = moveOnly ? winningDestination(board, color, destinations) : EMPTY;
+            if (win != EMPTY) {
+                bestByPiece[piece] = WIN;
+                if (ordering) {
+                    ordering->bestDestinations[piece] = win + 1;
+                    const double lower = rollAverage(choices, bestByPiece);
+                    if (lower > ordering->cutoff) {
+                        return Evaluation{lower, false, true};
+                    }
+                }
+                continue;
+            }
+            if (ordering) {
+                const int hint = ordering->bestDestinations[piece];
+                auto priority = [&](int to) {
+                    if (to == EMPTY) {
+                        return -1;
+                    }
+                    const int captured = board.cells[to];
+                    const bool capturesOpponent = captured != EMPTY &&
+                                                  captured / PIECES_PER_SIDE != color;
+                    return 4 * (to + 1 == hint) + 2 * capturesOpponent + (to == diagonal);
+                };
+                std::sort(destinations.begin(), destinations.end(), [&](int a, int b) {
+                    return priority(a) > priority(b);
+                });
+            }
+            int bestTo = EMPTY;
             for (int to : destinations) {
                 if (to == EMPTY) {
                     continue;
@@ -204,27 +296,40 @@ struct Search {
                 if (!value) {
                     return std::nullopt;
                 }
-                bestByPiece[piece] = std::max(bestByPiece[piece], value->score);
+                if (value->score > bestByPiece[piece]) {
+                    bestByPiece[piece] = value->score;
+                    bestTo = to;
+                    if (ordering && ordering->cutoff < WIN) {
+                        const double lower = rollAverage(choices, bestByPiece);
+                        if (lower > ordering->cutoff) {
+                            return Evaluation{lower, false, true};
+                        }
+                    }
+                }
+                if (bestTo == EMPTY) {
+                    bestTo = to;
+                }
                 solved = solved && value->solved;
             }
+            if (ordering) {
+                ordering->bestDestinations[piece] = bestTo + 1;
+            }
         }
+        return Evaluation{rollAverage(choices, bestByPiece), solved};
+    }
 
-        double total = 0.0;
+    // Map each die to the exact-number piece or its nearest surviving neighbors.
+    static DiceChoices diceChoices(const SearchBoard& board, int offset) {
+        DiceChoices choices;
         for (int die = 0; die < PIECES_PER_SIDE; ++die) {
             if (board.positions[offset + die] != CAPTURED) {
-                total += bestByPiece[die];
-                continue;
+                choices[die] = {die, EMPTY};
+            } else {
+                choices[die] = {nearestPiece(board, offset, die, -1),
+                                nearestPiece(board, offset, die, 1)};
             }
-            double best = -WIN;
-            for (int piece : {nearestPiece(board, offset, die, -1),
-                              nearestPiece(board, offset, die, 1)}) {
-                if (piece != EMPTY) {
-                    best = std::max(best, bestByPiece[piece]);
-                }
-            }
-            total += best;
         }
-        return Evaluation{total / PIECES_PER_SIDE, solved};
+        return choices;
     }
 
     // Find the closest surviving number in one direction from a missing roll.
@@ -241,6 +346,7 @@ struct Search {
 struct RootMove {
     SearchBoard after;
     bool wins;
+    RollOrdering ordering{};
 };
 
 // Deepen one ply at a time until the deadline, a solved root, or the depth cap.
@@ -249,8 +355,9 @@ struct RootMove {
 ValueSearchResult runSearch(const GameState& game, const std::vector<Move>& moves,
                             const ValueNetwork* network,
                             std::chrono::milliseconds timeLimit,
-                            std::uint32_t maxDepth) {
+                            std::uint32_t maxDepth, ValueSearchMode mode) {
     const auto deadline = SearchClock::now() + timeLimit;
+    const bool moveOnly = mode == ValueSearchMode::MoveOnly;
     ValueSearchResult result{moves.front(), {}};
     const SearchBoard board = makeSearchBoard(game);
     const int color = game.currentSide == RED ? 0 : 1;
@@ -267,6 +374,11 @@ ValueSearchResult runSearch(const GameState& game, const std::vector<Move>& move
         const bool wins = wonAfterMove(next, color, to);
         if (wins && !foundWin) {
             result.move = move;
+            if (moveOnly) {
+                result.timedOut = SearchClock::now() >= deadline;
+                result.depth = !result.timedOut && maxDepth > 0 ? 1 : 0;
+                return result;
+            }
             foundWin = true;
         }
         children.push_back({next, wins});
@@ -276,32 +388,68 @@ ValueSearchResult runSearch(const GameState& game, const std::vector<Move>& move
         result.timedOut = true;
         return result;
     }
-    Search search{network, deadline, std::vector<CacheEntry>(CACHE_SIZE)};
+    Search search{network, deadline, std::vector<CacheEntry>(CACHE_SIZE), moveOnly};
     std::vector<ScoredMove> scores;
     scores.reserve(moves.size());
+    std::vector<std::size_t> order(moves.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::vector<std::optional<double>> exact(moves.size());
     for (std::uint32_t depth = 1; depth <= std::min(maxDepth, VALUE_SEARCH_MAX_DEPTH); ++depth) {
+        if (moveOnly && depth > 1) {
+            const int bestAction = getMoveActionId(game, result.move);
+            std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+                const bool aBest = getMoveActionId(game, moves[a]) == bestAction;
+                const bool bBest = getMoveActionId(game, moves[b]) == bestAction;
+                if (aBest != bBest) {
+                    return aBest;
+                }
+                return exact[a] == exact[b] ? a < b : exact[a] > exact[b];
+            });
+        }
         scores.clear();
+        std::fill(exact.begin(), exact.end(), std::nullopt);
         bool solved = true;
-        for (std::size_t i = 0; i < moves.size(); ++i) {
-            const RootMove& child = children[i];
+        bool completed = true;
+        for (std::size_t i : order) {
+            RootMove& child = children[i];
             if (child.wins) {
-                scores.push_back({moves[i], WIN, true});
+                exact[i] = WIN;
                 continue;
             }
-            const auto value = search.beforeRoll(child.after, 1 - color, depth - 1);
+            if (moveOnly) {
+                // An exact earlier candidate bounds the incumbent when replaying
+                // the original order, preserving its tolerance-based tie rule.
+                double earlierBest = -WIN;
+                for (std::size_t j = 0; j < i; ++j) {
+                    earlierBest = std::max(earlierBest, exact[j].value_or(-WIN));
+                }
+                child.ordering.cutoff = -earlierBest + CUTOFF_MARGIN;
+            }
+            const auto value = search.beforeRoll(child.after, 1 - color, depth - 1,
+                                                moveOnly ? &child.ordering : nullptr);
             if (!value) {
+                completed = false;
                 break;
             }
             solved = solved && value->solved;
-            scores.push_back({moves[i], -value->score, false});
+            if (!value->lowerBound) {
+                exact[i] = -value->score;
+            }
         }
-        if (scores.size() != moves.size() || SearchClock::now() >= deadline) {
+        if (!completed || SearchClock::now() >= deadline) {
             result.timedOut = true;
             break;
         }
+        for (std::size_t i = 0; i < moves.size(); ++i) {
+            if (exact[i]) {
+                scores.push_back({moves[i], *exact[i], children[i].wins});
+            }
+        }
         result.depth = depth;
         result.move = chooseSearchMove(scores);
-        result.scores.swap(scores);
+        if (!moveOnly) {
+            result.scores.swap(scores);
+        }
         if (solved) {
             break;
         }
@@ -314,12 +462,12 @@ ValueSearchResult runSearch(const GameState& game, const std::vector<Move>& move
 ValueSearchResult searchValueMoves(const GameState& game, const std::vector<Move>& moves,
                                    const ValueNetwork& network,
                                    std::chrono::milliseconds timeLimit,
-                                   std::uint32_t maxDepth) {
-    return runSearch(game, moves, &network, timeLimit, maxDepth);
+                                   std::uint32_t maxDepth, ValueSearchMode mode) {
+    return runSearch(game, moves, &network, timeLimit, maxDepth, mode);
 }
 
 ValueSearchResult searchHandMoves(const GameState& game, const std::vector<Move>& moves,
                                   std::chrono::milliseconds timeLimit,
-                                  std::uint32_t maxDepth) {
-    return runSearch(game, moves, nullptr, timeLimit, maxDepth);
+                                  std::uint32_t maxDepth, ValueSearchMode mode) {
+    return runSearch(game, moves, nullptr, timeLimit, maxDepth, mode);
 }

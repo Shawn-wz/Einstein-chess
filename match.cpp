@@ -152,8 +152,10 @@ Decision chooseMove(const Strategy& strategy, const GameState& game, int die,
                     std::vector<ScoredMove>* sampleScores) {
     if (strategy.kind == StrategyKind::TimedValue || strategy.kind == StrategyKind::TimedHand) {
         const auto result = strategy.kind == StrategyKind::TimedValue
-            ? searchValueMoves(game, moves, *strategy.value, strategy.timeLimit)
-            : searchHandMoves(game, moves, strategy.timeLimit);
+            ? searchValueMoves(game, moves, *strategy.value, strategy.timeLimit,
+                               VALUE_SEARCH_MAX_DEPTH, ValueSearchMode::MoveOnly)
+            : searchHandMoves(game, moves, strategy.timeLimit,
+                              VALUE_SEARCH_MAX_DEPTH, ValueSearchMode::MoveOnly);
         return {result.move, result.depth, result.timedOut, result.depth == 0};
     }
     if (strategy.kind == StrategyKind::Search) {
