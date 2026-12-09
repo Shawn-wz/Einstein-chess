@@ -12,29 +12,39 @@ from policy_model import PIECE_COORDINATES, encode_piece_coordinates
 LAYERS = (PIECE_COORDINATES, 32, 16, 1)
 
 
-def read_dataset(path: Path) -> tuple[Tensor, Tensor, set[int]]:
-    """Read pre-roll samples and return features, win labels, and game IDs.
+def read_dataset(path: Path, soft: bool) -> tuple[Tensor, Tensor, Tensor, set[int]]:
+    """Read pre-roll features, targets, weights, and game IDs.
 
-    The label is 1 if the next player eventually wins, and 0 otherwise.
-    Raise ValueError for an empty file or inconsistent results within a game.
+    Use search targets for soft data and the final winner for self-play data.
     """
     features: list[list[float]] = []
     labels: list[float] = []
+    weights: list[float] = []
+    game_ids: set[int] = set()
     winners: dict[int, int] = {}
     with path.open(encoding="utf-8") as source:
         for line in source:
             sample = json.loads(line)
-            side, winner = sample["side"], sample["winner"]
-            game_id = sample["game_id"]
-            if side not in (1, -1) or winner not in (1, -1):
-                raise ValueError(f"{path}: invalid side or winner in game {game_id}.")
-            if winners.setdefault(game_id, winner) != winner:
-                raise ValueError(f"{path}: inconsistent winners in game {game_id}.")
+            side, game_id = sample["side"], sample["game_id"]
+            if side not in (1, -1):
+                raise ValueError(f"{path}: invalid side in game {game_id}.")
+            if soft:
+                label, weight = float(sample["target"]), float(sample.get("weight", 1.0))
+                if not (0 <= label <= 1 and 0 < weight < float("inf")):
+                    raise ValueError(f"{path}: invalid search target or weight in game {game_id}.")
+            else:
+                winner = sample["winner"]
+                if winner not in (1, -1) or winners.setdefault(game_id, winner) != winner:
+                    raise ValueError(f"{path}: invalid or inconsistent winner in game {game_id}.")
+                label, weight = float(side == winner), 1.0
             features.append(encode_piece_coordinates(sample["board"], side))
-            labels.append(float(side == winner))
+            labels.append(label)
+            weights.append(weight)
+            game_ids.add(game_id)
     if not features:
         raise ValueError(f"{path}: expected at least one position.")
-    return torch.tensor(features, dtype=torch.float32), torch.tensor(labels), set(winners)
+    return (torch.tensor(features, dtype=torch.float32), torch.tensor(labels, dtype=torch.float32),
+            torch.tensor(weights, dtype=torch.float32), game_ids)
 
 
 def build_value_network() -> nn.Sequential:
@@ -68,28 +78,46 @@ def train(args: argparse.Namespace) -> None:
     """Train on whole-game splits and save the lowest-validation-loss model."""
     torch.set_num_threads(1)
     torch.manual_seed(args.seed)
-    train_features, train_labels, train_games = read_dataset(args.train)
-    val_features, val_labels, val_games = read_dataset(args.validation)
+    train_features, train_labels, train_weights, train_games = read_dataset(args.train, args.soft_labels)
+    val_features, val_labels, _, val_games = read_dataset(args.validation, args.soft_labels)
     if train_games & val_games:
         raise ValueError("Training and validation must have disjoint game IDs.")
     print(f"Training: {len(train_labels)} positions from {len(train_games)} games")
     print(f"Validation: {len(val_labels)} positions from {len(val_games)} games")
     constant_brier = (val_labels - train_labels.mean()).square().mean().item()
-    print(f"Validation Brier score for the training win rate: {constant_brier:.5f}")
+    if args.soft_labels:
+        print(f"Validation MSE for the mean training target: {constant_brier:.7f}")
+    else:
+        print(f"Validation Brier score for the training win rate: {constant_brier:.5f}")
 
     batches = DataLoader(
-        TensorDataset(train_features, train_labels), batch_size=args.batch_size, shuffle=True
+        TensorDataset(train_features, train_labels, train_weights), batch_size=args.batch_size, shuffle=True
     )
     model = build_value_network()
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
+    if args.init:
+        checkpoint = torch.load(args.init, map_location="cpu", weights_only=True)
+        model.load_state_dict(checkpoint["model_state_dict"])
+    if args.freeze_first:
+        model[0].requires_grad_(False)
+    parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
+    print(f"Trainable parameters: {sum(parameter.numel() for parameter in parameters)}")
+    optimizer = torch.optim.Adam(parameters, lr=args.learning_rate)
     criterion = nn.BCEWithLogitsLoss()
     best_loss = float("inf")
     best_model = deepcopy(model)
     best_epoch = 0
+    if args.soft_labels and args.init:
+        with torch.no_grad():
+            best_loss = (model(val_features).squeeze(-1).sigmoid() - val_labels).square().mean().item()
+        print(f"Epoch   0: validation MSE {best_loss:.7f} (initial checkpoint)")
     for epoch in range(1, args.epochs + 1):
         model.train()
-        for features, labels in batches:
-            loss = criterion(model(features).squeeze(-1), labels)
+        for features, labels, weights in batches:
+            logits = model(features).squeeze(-1)
+            if args.soft_labels:
+                loss = (weights * (logits.sigmoid() - labels).square()).sum() / weights.sum()
+            else:
+                loss = criterion(logits, labels)
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
@@ -97,17 +125,22 @@ def train(args: argparse.Namespace) -> None:
         model.eval()
         with torch.no_grad():
             logits = model(val_features).squeeze(-1)
-            val_loss = criterion(logits, val_labels).item()
             brier = (logits.sigmoid() - val_labels).square().mean().item()
+            val_loss = brier if args.soft_labels else criterion(logits, val_labels).item()
         if val_loss < best_loss:
             best_loss = val_loss
             best_epoch = epoch
             best_model.load_state_dict(model.state_dict())
-        if epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:
+        if args.soft_labels:
+            print(f"Epoch {epoch:3}: validation MSE {val_loss:.7f}")
+        elif epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:
             print(f"Epoch {epoch:3}: validation loss {val_loss:.5f}, Brier {brier:.5f}")
+        if args.patience and epoch - best_epoch >= args.patience:
+            print(f"Early stopping at epoch {epoch}")
+            break
 
     save_model(best_model, args.output)
-    print(f"Saved epoch {best_epoch}, validation loss {best_loss:.5f}")
+    print(f"Saved epoch {best_epoch}, validation loss {best_loss:.7f}")
 
 
 def main() -> None:
@@ -120,9 +153,15 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=66103)
+    parser.add_argument("--soft-labels", action="store_true", help="Fit search probabilities with MSE")
+    parser.add_argument("--init", type=Path, help="Start from a saved value checkpoint")
+    parser.add_argument("--freeze-first", action="store_true", help="Keep the first linear layer fixed")
+    parser.add_argument("--patience", type=int, default=0, help="Stop after this many epochs without improvement")
     args = parser.parse_args()
-    if args.epochs <= 0 or args.batch_size <= 0 or not 0 < args.learning_rate <= 1:
-        parser.error("Expected positive epochs, batch size, and learning rate (at most 1).")
+    if args.epochs <= 0 or args.batch_size <= 0 or not 0 < args.learning_rate <= 1 or args.patience < 0:
+        parser.error("Expected positive epochs, batch size and learning rate, and nonnegative patience.")
+    if args.freeze_first and not args.init:
+        parser.error("--freeze-first requires --init.")
     train(args)
 
 

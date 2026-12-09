@@ -1,5 +1,5 @@
 # Build the console game, GUI game, or an AI tool.
-# Usage: .\build.ps1 [-Gui | -Match | -Search | -Sample | -Rollout | -Duel]
+# Usage: .\build.ps1 [-Gui | -Match | -Search | -Sample | -Rollout | -Duel | -ValueLabel]
 #
 # The build runs with a minimal PATH: only the compiler's own bin directory plus
 # the Windows system directories. Other toolchains on PATH (Conda's
@@ -9,14 +9,14 @@
 # code 1 without printing anything.
 
 param([switch]$Gui, [switch]$Match, [switch]$Search, [switch]$Sample, [switch]$Rollout,
-      [switch]$Duel)
+      [switch]$Duel, [switch]$ValueLabel)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $buildDir = Join-Path $root 'build'
-$toolCount = [int][bool]$Match + [int][bool]$Search + [int][bool]$Sample + [int][bool]$Rollout + [int][bool]$Duel
+$toolCount = [int][bool]$Match + [int][bool]$Search + [int][bool]$Sample + [int][bool]$Rollout + [int][bool]$Duel + [int][bool]$ValueLabel
 if (($toolCount + [int][bool]$Gui) -gt 1) {
-    throw 'Choose at most one of -Gui, -Match, -Search, -Sample, -Rollout, and -Duel.'
+    throw 'Choose at most one of -Gui, -Match, -Search, -Sample, -Rollout, -Duel, and -ValueLabel.'
 }
 $program = 'Einstein-chess'
 if ($Gui) {
@@ -33,6 +33,10 @@ if ($Gui) {
 } elseif ($Search) {
     $program = 'Einstein-search'
     $sources = @('tests/search.cpp', 'game.cpp', 'ai.cpp', 'save.cpp', 'network.cpp', 'value.cpp',
+                 'value-search.cpp')
+} elseif ($ValueLabel) {
+    $program = 'Einstein-value-label'
+    $sources = @('training/label_value.cpp', 'game.cpp', 'ai.cpp', 'network.cpp', 'value.cpp',
                  'value-search.cpp')
 } elseif ($Sample) {
     $program = 'Einstein-sample'

@@ -459,6 +459,16 @@ ValueSearchResult runSearch(const GameState& game, const std::vector<Move>& move
 
 } // namespace
 
+double scoreValueBeforeRoll(const GameState& game, const ValueNetwork& network,
+                            std::uint32_t depth) {
+    // With no root cutoff, immediate-win shortcuts preserve the exact expectation.
+    Search search{&network, SearchClock::time_point::max(),
+                  std::vector<CacheEntry>(CACHE_SIZE), true};
+    const SearchBoard board = makeSearchBoard(game);
+    const int color = game.currentSide == RED ? 0 : 1;
+    return search.beforeRoll(board, color, depth).value().score;
+}
+
 ValueSearchResult searchValueMoves(const GameState& game, const std::vector<Move>& moves,
                                    const ValueNetwork& network,
                                    std::chrono::milliseconds timeLimit,

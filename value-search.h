@@ -10,6 +10,11 @@ constexpr std::uint32_t VALUE_SEARCH_MAX_DEPTH = 4 * PIECES_PER_SIDE * (BOARD_SI
 
 enum class ValueSearchMode { FullScores, MoveOnly };
 
+// Return the fixed-depth expected score for the moving player before rolling.
+// The caller supplies a nonterminal board. Depth counts moves after this roll.
+double scoreValueBeforeRoll(const GameState& game, const ValueNetwork& network,
+                            std::uint32_t depth);
+
 // Keep the chosen move and the depth of the last complete iteration.
 // FullScores also returns all exact root scores from that iteration.
 struct ValueSearchResult {
