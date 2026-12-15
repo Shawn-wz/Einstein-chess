@@ -47,26 +47,26 @@ def read_dataset(path: Path, soft: bool) -> tuple[Tensor, Tensor, Tensor, set[in
             torch.tensor(weights, dtype=torch.float32), game_ids)
 
 
-def build_value_network() -> nn.Sequential:
+def build_value_network(layers: tuple[int, ...] = LAYERS) -> nn.Sequential:
     """Return the ReLU MLP that produces one win logit per position."""
-    inputs, first, second, outputs = LAYERS
+    inputs, first, second, outputs = layers
     return nn.Sequential(
         nn.Linear(inputs, first), nn.ReLU(),
         nn.Linear(first, second), nn.ReLU(), nn.Linear(second, outputs),
     )
 
 
-def save_model(model: nn.Sequential, prefix: Path) -> None:
+def save_model(model: nn.Sequential, prefix: Path, layers: tuple[int, ...] = LAYERS) -> None:
     """Write a PyTorch checkpoint and matching C++ text weights."""
     prefix.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
-        {"layers": LAYERS, "encoding": "pre-roll-moving-side-coordinates",
+        {"layers": layers, "encoding": "pre-roll-moving-side-coordinates",
          "model_state_dict": model.state_dict()},
         prefix.with_suffix(".pt"),
     )
     with prefix.with_suffix(".txt").open("w", encoding="utf-8") as output:
         output.write("einstein-value-v1\n")
-        output.write(" ".join(map(str, LAYERS)) + "\n")
+        output.write(" ".join(map(str, layers)) + "\n")
         for layer in model:
             if isinstance(layer, nn.Linear):
                 for values in (layer.weight, layer.bias):
@@ -93,7 +93,8 @@ def train(args: argparse.Namespace) -> None:
     batches = DataLoader(
         TensorDataset(train_features, train_labels, train_weights), batch_size=args.batch_size, shuffle=True
     )
-    model = build_value_network()
+    layers = (PIECE_COORDINATES, args.hidden[0], args.hidden[1], 1)
+    model = build_value_network(layers)
     if args.init:
         checkpoint = torch.load(args.init, map_location="cpu", weights_only=True)
         model.load_state_dict(checkpoint["model_state_dict"])
@@ -139,7 +140,7 @@ def train(args: argparse.Namespace) -> None:
             print(f"Early stopping at epoch {epoch}")
             break
 
-    save_model(best_model, args.output)
+    save_model(best_model, args.output, layers)
     print(f"Saved epoch {best_epoch}, validation loss {best_loss:.7f}")
 
 
@@ -155,11 +156,15 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=66103)
     parser.add_argument("--soft-labels", action="store_true", help="Fit search probabilities with MSE")
     parser.add_argument("--init", type=Path, help="Start from a saved value checkpoint")
+    parser.add_argument("--hidden", type=int, nargs=2, default=list(LAYERS[1:-1]),
+                        metavar=("FIRST", "SECOND"), help="Widths of the two hidden layers")
     parser.add_argument("--freeze-first", action="store_true", help="Keep the first linear layer fixed")
     parser.add_argument("--patience", type=int, default=0, help="Stop after this many epochs without improvement")
     args = parser.parse_args()
     if args.epochs <= 0 or args.batch_size <= 0 or not 0 < args.learning_rate <= 1 or args.patience < 0:
         parser.error("Expected positive epochs, batch size and learning rate, and nonnegative patience.")
+    if min(args.hidden) < 1:
+        parser.error("Hidden layer widths must be positive.")
     if args.freeze_first and not args.init:
         parser.error("--freeze-first requires --init.")
     train(args)

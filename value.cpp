@@ -1,13 +1,14 @@
 #include "value.h"
 
+#include <array>
 #include <cmath>
 #include <istream>
 #include <string>
 
 namespace {
 
-constexpr std::size_t FIRST_UNITS = 32;
-constexpr std::size_t SECOND_UNITS = 16;
+// Hidden layers keep prediction buffers on the stack without heap allocation.
+constexpr std::size_t MAX_HIDDEN_UNITS = 256;
 
 } // namespace
 
@@ -18,7 +19,8 @@ std::optional<ValueNetwork> readValueNetwork(std::istream& input) {
     std::size_t inputs, first, second, outputs;
     if (!(input >> version >> inputs >> first >> second >> outputs) ||
         version != "einstein-value-v1" || inputs != PIECE_COORDINATE_COUNT ||
-        first != FIRST_UNITS || second != SECOND_UNITS || outputs != 1) {
+        first == 0 || first > MAX_HIDDEN_UNITS ||
+        second == 0 || second > MAX_HIDDEN_UNITS || outputs != 1) {
         return std::nullopt;
     }
 
@@ -42,8 +44,8 @@ double predictValue(const ValueNetwork& network, const GameState& game) {
 
 // Run the value MLP and convert its win logit to an expected outcome in [-1, 1].
 double predictValue(const ValueNetwork& network, const PieceCoordinates& features) {
-    std::array<float, FIRST_UNITS> first{};
-    std::array<float, SECOND_UNITS> second{};
+    std::array<float, MAX_HIDDEN_UNITS> first;
+    std::array<float, MAX_HIDDEN_UNITS> second;
     float logit;
     forwardLinear(network.first, features.data(), first.data(), true);
     forwardLinear(network.second, first.data(), second.data(), true);
