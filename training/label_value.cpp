@@ -8,8 +8,9 @@
 // Read an ID, side, and 25 cells per position from stdin. Write each completed
 // label and its search time to stdout so interrupted jobs can resume.
 int main(int argc, char* argv[]) {
-    if (argc != 3 || (std::string_view(argv[2]) != "5" && std::string_view(argv[2]) != "7")) {
-        std::cerr << "Usage: Einstein-value-label <weights> <5|7>\n";
+    if (argc != 3 || (std::string_view(argv[2]) != "5" && std::string_view(argv[2]) != "6" &&
+                      std::string_view(argv[2]) != "7")) {
+        std::cerr << "Usage: Einstein-value-label <weights> <5|6|7>\n";
         return 1;
     }
     std::ifstream weights(argv[1]);

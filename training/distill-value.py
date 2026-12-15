@@ -246,7 +246,7 @@ def main() -> None:
 
     label_parser = commands.add_parser("label")
     label_parser.add_argument("out", type=Path)
-    label_parser.add_argument("depth", type=int, choices=(5, 7))
+    label_parser.add_argument("depth", type=int, choices=(5, 6, 7))
     label_parser.add_argument("--exe", type=Path, default=Path("build/Einstein-value-label.exe"))
     label_parser.add_argument("--teacher", type=Path, default=Path("models/value-selfplay-v1.txt"))
     label_parser.add_argument("--workers", type=int, default=6)
