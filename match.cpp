@@ -35,6 +35,7 @@ struct Strategy {
     std::optional<PolicyNetwork> policy = std::nullopt;
     std::optional<ValueNetwork> value = std::nullopt;
     std::chrono::milliseconds timeLimit{0};
+    bool preventImmediateWin = false;
 };
 
 // Accumulate wins, decision times, and iterative search results for one color.
@@ -47,6 +48,10 @@ struct SideStats {
     std::uint32_t maxDepth = 0;
     std::uint64_t budgetStops = 0;
     std::uint64_t fallbacks = 0;
+    std::uint64_t unsafeRootTotal = 0;
+    std::uint64_t choseUnsafe = 0;
+    std::uint64_t defenseApplied = 0;
+    std::uint64_t defenseBlocked = 0;
 };
 
 struct MatchStats {
@@ -116,9 +121,19 @@ std::optional<Strategy> parseStrategy(std::string_view name) {
     const auto separator = name.find('=');
     const bool timed = name.substr(0, timedValuePrefix.size()) == timedValuePrefix;
     const auto prefix = timed ? timedValuePrefix : valuePrefix;
+    bool preventImmediateWin = false;
+    std::string_view amount;
+    if (name.substr(0, prefix.size()) == prefix && separator != std::string_view::npos) {
+        amount = name.substr(prefix.size(), separator - prefix.size());
+        constexpr std::string_view defenseSuffix = "-def";
+        if (timed && amount.size() > defenseSuffix.size() &&
+            amount.substr(amount.size() - defenseSuffix.size()) == defenseSuffix) {
+            preventImmediateWin = true;
+            amount.remove_suffix(defenseSuffix.size());
+        }
+    }
     if (name.substr(0, prefix.size()) == prefix && separator != std::string_view::npos &&
-        parseUnsigned(name.substr(prefix.size(), separator - prefix.size()), limit) &&
-        (timed || limit > 0)) {
+        parseUnsigned(amount, limit) && (timed || limit > 0)) {
         const std::string path{name.substr(separator + 1)};
         std::ifstream input(path);
         auto model = readValueNetwork(input);
@@ -128,7 +143,7 @@ std::optional<Strategy> parseStrategy(std::string_view name) {
         }
         if (timed) {
             return Strategy{StrategyKind::TimedValue, 0, std::nullopt, std::move(model),
-                            std::chrono::milliseconds{limit}};
+                            std::chrono::milliseconds{limit}, preventImmediateWin};
         }
         return Strategy{StrategyKind::Search, limit, std::nullopt, std::move(model)};
     }
@@ -142,6 +157,11 @@ struct Decision {
     std::uint32_t depth = 0;
     bool timedOut = false;
     bool fallback = false;
+    std::uint32_t rootMoves = 0;
+    std::uint32_t unsafeRootMoves = 0;
+    bool choseUnsafe = false;
+    bool defenseApplied = false;
+    std::uint32_t defenseBlocked = 0;
 };
 
 // Choose a move using the configured strategy and the nonempty legal list.
@@ -153,10 +173,13 @@ Decision chooseMove(const Strategy& strategy, const GameState& game, int die,
     if (strategy.kind == StrategyKind::TimedValue || strategy.kind == StrategyKind::TimedHand) {
         const auto result = strategy.kind == StrategyKind::TimedValue
             ? searchValueMoves(game, moves, *strategy.value, strategy.timeLimit,
-                               VALUE_SEARCH_MAX_DEPTH, ValueSearchMode::MoveOnly)
+                               VALUE_SEARCH_MAX_DEPTH, ValueSearchMode::MoveOnly,
+                               strategy.preventImmediateWin)
             : searchHandMoves(game, moves, strategy.timeLimit,
                               VALUE_SEARCH_MAX_DEPTH, ValueSearchMode::MoveOnly);
-        return {result.move, result.depth, result.timedOut, result.depth == 0};
+        return {result.move, result.depth, result.timedOut, result.depth == 0,
+                result.rootMoves, result.unsafeRootMoves, result.choseUnsafeMove,
+                result.defenseApplied, result.defenseBlocked};
     }
     if (strategy.kind == StrategyKind::Search) {
         if (strategy.value) {
@@ -231,13 +254,22 @@ void playGame(GameState game, const Strategy& red, const Strategy& blue,
             side.maxDepth = std::max(side.maxDepth, decision.depth);
             side.budgetStops += decision.timedOut;
             side.fallbacks += decision.fallback;
+            side.unsafeRootTotal += decision.unsafeRootMoves;
+            side.choseUnsafe += decision.choseUnsafe;
+            side.defenseApplied += decision.defenseApplied;
+            side.defenseBlocked += decision.defenseBlocked;
         }
         if (log.moves) {
             *log.moves << gameId << ',' << (redTurn ? "red" : "blue") << ','
                        << plies + 1 << ',' << die << ',' << std::fixed
                        << std::setprecision(1) << micros << ',' << decision.depth << ','
                        << (decision.timedOut ? 1 : 0) << ','
-                       << (decision.fallback ? 1 : 0) << '\n';
+                       << (decision.fallback ? 1 : 0) << ','
+                       << decision.rootMoves << ','
+                       << decision.unsafeRootMoves << ','
+                       << (decision.choseUnsafe ? 1 : 0) << ','
+                       << (decision.defenseApplied ? 1 : 0) << ','
+                       << decision.defenseBlocked << '\n';
         }
 
         if (exportPolicy) {
@@ -320,6 +352,12 @@ void printStats(std::string_view color, std::string_view name, const Strategy& s
         std::cout << "  Completed depth: mean " << meanDepth << ", max " << stats.maxDepth
                   << ", budget stops " << stats.budgetStops << ", fallbacks " << stats.fallbacks << '\n';
     }
+    if (strategy.kind == StrategyKind::TimedValue) {
+        std::cout << "  Immediate-win threats: unsafe root candidates "
+                  << stats.unsafeRootTotal << ", chose unsafe " << stats.choseUnsafe
+                  << ", defense applied " << stats.defenseApplied
+                  << ", blocked " << stats.defenseBlocked << '\n';
+    }
 }
 
 } // namespace
@@ -379,7 +417,8 @@ int main(int argc, char* argv[]) {
                      "--log-moves <csv-path>]\n"
                   << "Strategies: random, greedy, search<N> (e.g. search3), "
                      "policy, policy=<weights-path>, value<N>=<weights-path>, "
-                     "value-time<ms>=<weights-path>, hand-time<ms>.\n"
+                     "value-time<ms>=<weights-path>, value-time<ms>-def=<weights-path>, "
+                     "hand-time<ms>.\n"
                   << "Seed: 0-4294967295.\n";
         return 1;
     }
@@ -421,7 +460,8 @@ int main(int argc, char* argv[]) {
             std::cerr << "Could not open move log: " << moveLogPath << '\n';
             return 1;
         }
-        moveFile << "game_id,side,move,die,micros,depth,timed_out,fallback\n";
+        moveFile << "game_id,side,move,die,micros,depth,timed_out,fallback,"
+                    "root_moves,unsafe_root,chose_unsafe,defense,defense_blocked\n";
         moveLog = &moveFile;
     }
 

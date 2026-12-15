@@ -137,6 +137,31 @@ int winningDestination(const SearchBoard& board, int color,
     return EMPTY;
 }
 
+// Test whether color can win immediately on its next turn for some die roll.
+// Each surviving piece is selectable by rolling its own number, so one
+// surviving piece with a winning destination suffices.
+bool hasImmediateWin(const SearchBoard& board, int color) {
+    const int offset = color * PIECES_PER_SIDE;
+    const int step = color == 0 ? 1 : -1;
+    const int edge = color == 0 ? LAST : 0;
+    for (int piece = 0; piece < PIECES_PER_SIDE; ++piece) {
+        const int from = board.positions[offset + piece];
+        if (from == CAPTURED) {
+            continue;
+        }
+        const bool horizontal = from % BOARD_SIZE != edge;
+        const bool vertical = from / BOARD_SIZE != edge;
+        const int diagonal = horizontal && vertical ? from + step * (BOARD_SIZE + 1) : EMPTY;
+        const std::array<int, 3> destinations{horizontal ? from + step : EMPTY,
+                                              vertical ? from + step * BOARD_SIZE : EMPTY,
+                                              diagonal};
+        if (winningDestination(board, color, destinations) != EMPTY) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Score a compact board with the hand-written evaluation used by fixed-depth
 // search: each piece is worth 6 plus its remaining diagonal distance to the
 // goal corner, and the result is the moving color's total minus its opponent's.
@@ -355,10 +380,12 @@ struct RootMove {
 ValueSearchResult runSearch(const GameState& game, const std::vector<Move>& moves,
                             const ValueNetwork* network,
                             std::chrono::milliseconds timeLimit,
-                            std::uint32_t maxDepth, ValueSearchMode mode) {
+                            std::uint32_t maxDepth, ValueSearchMode mode,
+                            bool preventImmediateWin) {
     const auto deadline = SearchClock::now() + timeLimit;
     const bool moveOnly = mode == ValueSearchMode::MoveOnly;
     ValueSearchResult result{moves.front(), {}};
+    result.rootMoves = static_cast<std::uint32_t>(moves.size());
     const SearchBoard board = makeSearchBoard(game);
     const int color = game.currentSide == RED ? 0 : 1;
 
@@ -384,15 +411,53 @@ ValueSearchResult runSearch(const GameState& game, const std::vector<Move>& move
         children.push_back({next, wins});
     }
 
+    // Classify each root child by whether the opponent can win immediately.
+    std::vector<bool> childUnsafe(moves.size(), false);
+    std::uint32_t unsafeCount = 0;
+    for (std::size_t i = 0; i < moves.size(); ++i) {
+        if (!children[i].wins && hasImmediateWin(children[i].after, 1 - color)) {
+            childUnsafe[i] = true;
+            ++unsafeCount;
+        }
+    }
+    result.unsafeRootMoves = unsafeCount;
+    const std::uint32_t safeCount =
+        static_cast<std::uint32_t>(moves.size()) - unsafeCount;
+    const bool applyDefense =
+        preventImmediateWin && !foundWin && unsafeCount > 0 && safeCount > 0;
+    std::vector<std::size_t> order;
+    order.reserve(moves.size());
+    for (std::size_t i = 0; i < moves.size(); ++i) {
+        if (!applyDefense || !childUnsafe[i]) {
+            order.push_back(i);
+        }
+    }
+    if (applyDefense) {
+        result.move = moves[order.front()];
+        result.defenseApplied = true;
+        result.defenseBlocked = unsafeCount;
+    }
+    auto chosenIsUnsafe = [&]() -> bool {
+        for (std::size_t i = 0; i < moves.size(); ++i) {
+            const Move& move = moves[i];
+            if (move.from.row == result.move.from.row &&
+                move.from.col == result.move.from.col &&
+                move.to.row == result.move.to.row &&
+                move.to.col == result.move.to.col) {
+                return childUnsafe[i];
+            }
+        }
+        return false;
+    };
+
     if (SearchClock::now() >= deadline) {
         result.timedOut = true;
+        result.choseUnsafeMove = chosenIsUnsafe();
         return result;
     }
     Search search{network, deadline, std::vector<CacheEntry>(CACHE_SIZE), moveOnly};
     std::vector<ScoredMove> scores;
     scores.reserve(moves.size());
-    std::vector<std::size_t> order(moves.size());
-    std::iota(order.begin(), order.end(), 0);
     std::vector<std::optional<double>> exact(moves.size());
     for (std::uint32_t depth = 1; depth <= std::min(maxDepth, VALUE_SEARCH_MAX_DEPTH); ++depth) {
         if (moveOnly && depth > 1) {
@@ -454,6 +519,7 @@ ValueSearchResult runSearch(const GameState& game, const std::vector<Move>& move
             break;
         }
     }
+    result.choseUnsafeMove = chosenIsUnsafe();
     return result;
 }
 
@@ -472,12 +538,13 @@ double scoreValueBeforeRoll(const GameState& game, const ValueNetwork& network,
 ValueSearchResult searchValueMoves(const GameState& game, const std::vector<Move>& moves,
                                    const ValueNetwork& network,
                                    std::chrono::milliseconds timeLimit,
-                                   std::uint32_t maxDepth, ValueSearchMode mode) {
-    return runSearch(game, moves, &network, timeLimit, maxDepth, mode);
+                                   std::uint32_t maxDepth, ValueSearchMode mode,
+                                   bool preventImmediateWin) {
+    return runSearch(game, moves, &network, timeLimit, maxDepth, mode, preventImmediateWin);
 }
 
 ValueSearchResult searchHandMoves(const GameState& game, const std::vector<Move>& moves,
                                   std::chrono::milliseconds timeLimit,
                                   std::uint32_t maxDepth, ValueSearchMode mode) {
-    return runSearch(game, moves, nullptr, timeLimit, maxDepth, mode);
+    return runSearch(game, moves, nullptr, timeLimit, maxDepth, mode, false);
 }

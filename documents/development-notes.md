@@ -83,6 +83,8 @@ New-Item -ItemType Directory -Force $out | Out-Null
 
 `value-time<毫秒>=<权重路径>` 从深度 1 开始逐层搜索，当前走子算第 1 手。内部棋盘按编号记录棋子位置，在不同骰点之间复用同一枚棋子的最优走法，并用有固定容量的置换表缓存完整评估。到达单步时限后返回最近一轮已完成的走法。如果所有候选已搜至终局，就提前结束。第 1 层也来不及完成时，优先选一步获胜的走法，否则取第一条合法走法。
 
+`value-time<毫秒>-def=<权重路径>` 在同样的定时搜索前应用一步防御：若我方没有立即获胜走法，且存在能避免对手下一步一步取胜（到达目标角或吃光我方棋子）的合法根走法，则只在安全候选中搜索；所有走法都不安全或都安全时不改变原搜索。对局工具的选步日志会记录威胁统计和过滤是否触发。
+
 ```powershell
 .\build.ps1 -Match
 .\build\Einstein-match.exe 'value-time50=models/value-selfplay-v1.txt' value3=models/value-selfplay-v1.txt 20 66120
@@ -257,7 +259,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsonc
 .\build\Einstein-match.exe greedy random 1000 42
 ```
 
-四个参数依次是第一轮的红方策略、蓝方策略、每种红蓝分配的局数、随机种子。`search3` 表示固定深度 3，使用 `random`、`greedy`、`policy`、`searchN` 或下文的价值搜索与手写评分限时搜索（`value-time<ms>=<权重路径>`、`hand-time<ms>`）。种子范围为 0 到 4294967295。示例中两种策略交换红蓝各打 1000 局，共 2000 局。每对对局使用相同的开局和骰点序列，骰点和随机策略的选步使用各自的随机数引擎。限时选步会随运行环境浮动。
+四个参数依次是第一轮的红方策略、蓝方策略、每种红蓝分配的局数、随机种子。`search3` 表示固定深度 3，使用 `random`、`greedy`、`policy`、`searchN` 或下文的价值搜索与手写评分限时搜索（`value-time<ms>=<权重路径>`、`value-time<ms>-def=<权重路径>`、`hand-time<ms>`）。种子范围为 0 到 4294967295。示例中两种策略交换红蓝各打 1000 局，共 2000 局。每对对局使用相同的开局和骰点序列，骰点和随机策略的选步使用各自的随机数引擎。限时选步会随运行环境浮动。
 
 工具分别报告两种红蓝分配的胜场、胜率、选步次数、平均和最大单步耗时。计时从合法走法生成后开始，到策略返回走法时结束。
 
@@ -270,7 +272,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsonc
 .\build\Einstein-match.exe search3 greedy 5 42 --log-games .\build\search3-greedy.csv
 ```
 
-追加 `--log-moves <csv-path>` 后，工具为每次选步写一行 CSV，列为对局编号、阵营、步序号（从 1 开始）、骰点、本次选步耗时（微秒）、完成深度、是否因预算用完而停止加深（`1` 或 `0`）和是否使用了后备走法（`1` 或 `0`）。非限时策略的深度列写 `0`。两种日志可以同时启用，文件在每次运行时覆盖。
+追加 `--log-moves <csv-path>` 后，工具为每次选步写一行 CSV，列为对局编号、阵营、步序号（从 1 开始）、骰点、本次选步耗时（微秒）、完成深度、是否因预算用完而停止加深（`1` 或 `0`）、是否使用了后备走法（`1` 或 `0`）、合法根走法数、对手存在一步取胜威胁的不安全根候选数、是否选到不安全走法（`1` 或 `0`）、是否触发一步防御过滤（`1` 或 `0`）和被拦截的候选数。非限时策略的深度列写 `0`。两种日志可以同时启用，文件在每次运行时覆盖。
 
 ```powershell
 .\build\Einstein-match.exe 'value-time50=models/value-selfplay-v1.txt' 'hand-time50' 100 67301 --log-games .\build\teacher-games.csv --log-moves .\build\teacher-moves.csv
