@@ -1,14 +1,28 @@
+#include <chrono>
 #include <iostream>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "ai.h"
 #include "game.h"
 #include "jsoncpp/json.h"
+#include "value-search.h"
+#include "value.h"
 
 namespace {
 
-constexpr int SEARCH_DEPTH = 3;
+// Match the locked SOTA configuration: V5 value weights with 50 ms timed search.
+constexpr std::chrono::milliseconds SEARCH_TIME_LIMIT{50};
+
+// Defined by package-botzone.ps1 from the exported text weights.
+const char* embeddedValueWeights();
+
+std::optional<ValueNetwork> loadEmbeddedValueNetwork() {
+    std::istringstream input(embeddedValueWeights());
+    return readValueNetwork(input);
+}
 
 // Rebuild the game from the judge's current move request.
 // Pass a fresh GameState. Set the bot's side and the side to move, copy the
@@ -113,8 +127,16 @@ int main() {
             return 1;
         }
 
-        // Use depth-3 Expectiminimax, counting the current move as the first ply.
-        const Move move = chooseSearchMove(scoreSearchMoves(game, moves, SEARCH_DEPTH));
+        // Use the V5 value network with 50 ms iterative-deepening Expectiminimax.
+        const std::optional<ValueNetwork> network = loadEmbeddedValueNetwork();
+        if (!network) {
+            std::cerr << "Invalid embedded value weights.\n";
+            return 1;
+        }
+        const ValueSearchResult result =
+            searchValueMoves(game, moves, *network, SEARCH_TIME_LIMIT,
+                             VALUE_SEARCH_MAX_DEPTH, ValueSearchMode::MoveOnly);
+        const Move move = result.move;
 
         // Encode zero-based squares with the row in x and the column in y.
         Json::Value output;

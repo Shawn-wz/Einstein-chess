@@ -234,10 +234,11 @@ curl.exe -fL https://www.botzone.org.cn/static/JsonCPP_modified2.zip -o build\bo
 tar.exe -xf build\botzone-jsoncpp.zip -C build\botzone-jsoncpp
 ```
 
-使用与本地程序相同的 g++ 环境，将 Botzone 入口与棋规、选步模块一起编译，再向它传入一条布阵请求。
+先运行打包脚本生成包含 V5 权重的单文件提交源码 `build/botzone.cpp`，再用与本地程序相同的 g++ 环境编译，并向它传入一条布阵请求。
 
 ```powershell
-g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp botzone.cpp game.cpp ai.cpp -o build/Botzone.exe
+.\package-botzone.ps1
+g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsoncpp build/botzone.cpp -o build/Botzone.exe
 '{"requests":[{"phase":"layout","color":0,"region":[[0,0],[0,1],[0,2],[1,0],[1,1],[2,0]]}],"responses":[]}' | .\build\Botzone.exe
 ```
 
@@ -245,9 +246,9 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsonc
 
 ### 生成 Botzone 提交源码
 
-在项目根目录运行 `.\package-botzone.ps1`，生成 `build/Botzone-submission.cpp`。它包含平台入口、棋规和 `search3` 选步，保留平台提供的 `jsoncpp/json.h` 引用。修改源码后重新生成提交文件。
+在项目根目录运行 `.\package-botzone.ps1`，生成 `build/botzone.cpp`。它把平台入口、棋规、V5 价值权重（默认 `models/value-distilled-v5.txt`，可用 `-Weights` 指定其他文本权重）和 50 ms 限时价值搜索（`MoveOnly` 迭代加深）全部内联进一个独立源文件，只保留平台提供的 `jsoncpp/json.h` 引用，不再引用项目内其他头文件。修改源码或权重后重新生成提交文件。
 
-在「我的 Bot」中为 EinStein 创建版本，选择 C++17 并提交 `Botzone-submission.cpp`。编译通过后，在 EinStein 游戏桌中分别测试执红和执蓝。回放时切换到调试模式，核对布阵、走法是否合法，以及同一棋盘和骰点下的走法是否与本地 `search3` 一致。
+在「我的 Bot」中为 EinStein 创建版本，选择 C++17 并提交 `build/botzone.cpp`。编译通过后，在 EinStein 游戏桌中分别测试执红和执蓝。回放时切换到调试模式，核对布阵、走法是否合法，以及同一棋盘和骰点下的走法是否与本地 `search3` 一致。
 
 ### 电脑策略对局
 
