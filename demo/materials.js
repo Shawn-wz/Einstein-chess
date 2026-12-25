@@ -20,6 +20,7 @@ const fragmentSource = `#version 300 es
 precision highp float;
 uniform vec3 eye, params, right, up;
 uniform vec4 pieces[12]; // x, z, signed piece number, elevation
+uniform int marks; // last move, suggested move, friendly capture, goal
 uniform sampler2D grain, labels;
 in vec3 world,local;
 flat in int mat;
@@ -143,11 +144,32 @@ vec3 tile(vec3 n,vec3 r){
     if(params.y>3.) c+=gold*.17;
     c=mix(c,vec3(.55,.305,.08),line(edge,.02));
     c=mix(c,vec3(1.,.91,.51),line(edge,.012));
+    if(status==2.) c=mix(c,c*.55,step(0.,sin(14.*atan(local.z,local.x)))*line(edge,.022));
     if(status==1.){
       float diamond=abs(local.x)+abs(local.z);
       c=mix(c,vec3(.52,.26,.045),line(diamond,.135));
       c=mix(c,vec3(1.,.87,.51),line(diamond,.098));
     }
+  }
+  if((marks & 8)!=0){
+    vec2 q=local.xz*(params.x==0.?1.:-1.)+vec2(.30,.30);
+    float arrow=max(line(length(q),.035),line(abs(q.x)+abs(q.y)-.112,.014));
+    vec3 goal=params.x==0.?vec3(.04,.36,.79):vec3(.78,.06,.11);
+    c=mix(c,goal,.75*arrow);
+  }
+  if((marks & 1)!=0){
+    c=mix(c,vec3(.99,.65,.16),.18);
+    c=mix(c,vec3(.87,.49,.09),line(length(local.xz+vec2(.403)),.044));
+  }
+  if((marks & 2)!=0){
+    c=mix(c,vec3(.05,.28,.23),line(box(local.xz)-.437,.04));
+    c=mix(c,vec3(.38,1.,.81),line(box(local.xz)-.437,.024));
+  }
+  if((marks & 4)!=0){
+    vec2 q=local.xz-vec2(.364,.364);
+    c=mix(c,vec3(.65,.10,.026),line(length(q),.102));
+    c=mix(c,vec3(1.,.93,.65),max(line(box(vec2(q.x,q.y+.022)*vec2(2.7,1.)),.041),
+      line(length(q-vec2(0.,.043)),.018)));
   }
   return c;
 }

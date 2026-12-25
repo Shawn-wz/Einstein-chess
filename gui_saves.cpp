@@ -39,11 +39,14 @@ void selectSave(SaveScreen& screen, int number) {
 const char* confirmPrompt(GuiSaveAction action, int number, bool finished) {
     switch (action) {
     case GuiSaveAction::Load:
-        return TextFormat(finished ? "查看存档 %d 的终局？" : "载入存档 %d，替换当前对局？", number);
+        return TextFormat(finished
+                              ? tr("View the result of game %d?", "查看存档 %d 的终局？")
+                              : tr("Replace the current game with save %d?", "载入存档 %d，替换当前对局？"),
+                          number);
     case GuiSaveAction::Overwrite:
-        return TextFormat("用当前对局覆盖存档 %d？", number);
+        return TextFormat(tr("Overwrite save %d with this game?", "用当前对局覆盖存档 %d？"), number);
     case GuiSaveAction::Delete:
-        return TextFormat("永久删除存档 %d？", number);
+        return TextFormat(tr("Permanently delete save %d?", "永久删除存档 %d？"), number);
     }
     return "";
 }
@@ -56,7 +59,7 @@ std::optional<LocalGame> readSelectedSave(SaveScreen& screen) {
     auto loaded = loadGame(number);
     if (!loaded) {
         openSaveScreen(screen, number);
-        screen.message = "无法载入存档。";
+        screen.message = tr("Could not load the game.", "无法载入存档。");
     }
     return loaded;
 }
@@ -86,16 +89,16 @@ SaveScreenResult confirmAction(SaveScreen& screen, std::optional<LocalGame>& gam
     if (action == GuiSaveAction::Overwrite) {
         const bool saved = overwriteSave(*game, number);
         openSaveScreen(screen, number);
-        screen.message =
-            saved ? TextFormat("已覆盖存档 %d。", number) : TextFormat("无法覆盖存档 %d。", number);
+        screen.message = saved ? TextFormat(tr("Updated save %d.", "已覆盖存档 %d。"), number)
+                               : TextFormat(tr("Could not update save %d.", "无法覆盖存档 %d。"), number);
     } else {
         const bool deleted = deleteSave(number);
         if (deleted && sourceNumber == number) {
             sourceNumber.reset();
         }
         openSaveScreen(screen, deleted ? std::nullopt : std::optional<int>{number});
-        screen.message =
-            deleted ? TextFormat("已删除存档 %d。", number) : TextFormat("无法删除存档 %d。", number);
+        screen.message = deleted ? TextFormat(tr("Deleted save %d.", "已删除存档 %d。"), number)
+                                 : TextFormat(tr("Could not delete save %d.", "无法删除存档 %d。"), number);
     }
     return SaveScreenResult::Stay;
 }
@@ -104,20 +107,24 @@ SaveScreenResult confirmAction(SaveScreen& screen, std::optional<LocalGame>& gam
 // Show a status message in the preview area for an empty or unreadable selection.
 void drawSavePreview(const SaveScreen& screen) {
     if (!screen.preview) {
-        label(screen.number ? "无法读取此存档" : "选择左侧存档预览棋局", PREVIEW_LEFT, 320, 25, MUTED);
+        label(screen.number ? tr("Cannot read this save", "无法读取此存档")
+                            : tr("Select a save to preview the game.", "选择左侧存档预览棋局"),
+              PREVIEW_LEFT, 320, 25, MUTED);
         return;
     }
     const LocalGame& saved = *screen.preview;
     drawBoard(PREVIEW_BOARD, saved.state.board);
-    label(TextFormat("你执%s   /   已走 %d 手", sideName(saved.state.playerSide), int(saved.history.size())),
+    label(TextFormat(tr("You play %s    ·    Moves played %d", "你执%s   /   已走 %d 手"),
+                     sideName(saved.state.playerSide), int(saved.history.size())),
           PREVIEW_LEFT, 589, 21);
     const char* side = sideName(saved.state.currentSide);
     if (hasWon(saved.state))
-        label(TextFormat("%s获胜", side), PREVIEW_LEFT, 622, 20, GREEN);
+        label(TextFormat(tr("%s wins", "%s获胜"), side), PREVIEW_LEFT, 622, 20, GREEN);
     else if (saved.die)
-        label(TextFormat("%s走棋，已掷 %d 点", side, saved.die), PREVIEW_LEFT, 622, 20, MUTED);
+        label(TextFormat(tr("%s rolled %d", "%s走棋，已掷 %d 点"), side, saved.die), PREVIEW_LEFT, 622, 20,
+              MUTED);
     else
-        label(TextFormat("%s待掷骰", side), PREVIEW_LEFT, 622, 20, MUTED);
+        label(TextFormat(tr("%s to roll", "%s待掷骰"), side), PREVIEW_LEFT, 622, 20, MUTED);
 }
 
 } // namespace
@@ -164,9 +171,9 @@ SaveScreenResult clickSaveScreen(SaveScreen& screen, Vector2 mouse, std::optiona
         const auto path = saveGame(*game);
         if (path) {
             openSaveScreen(screen);
-            screen.message = "已保存至 " + path->generic_string() + ".";
+            screen.message = tr("Saved to ", "已保存至 ") + path->generic_string() + ".";
         } else {
-            screen.message = "无法新建存档。";
+            screen.message = tr("Could not create a save.", "无法新建存档。");
         }
     } else if (game && screen.number && CheckCollisionPointRec(mouse, OVERWRITE)) {
         screen.confirmation = GuiSaveAction::Overwrite;
@@ -195,7 +202,8 @@ SaveScreenResult clickSaveScreen(SaveScreen& screen, Vector2 mouse, std::optiona
 // Draw the browser's visible rows, the selected board, and the footer to the window.
 // Replace the footer with confirmation controls while an action is pending.
 void drawSaveScreen(const SaveScreen& screen, bool hasGame, std::optional<int> sourceNumber) {
-    header("存档与复盘");
+    drawSavePreview(screen);
+    header(tr("Saves & replays", "存档与复盘"));
     const std::size_t start = screen.page * SAVES_PER_PAGE;
     const std::size_t end = std::min(start + SAVES_PER_PAGE, screen.entries.size());
     for (std::size_t i = start; i < end; ++i) {
@@ -203,33 +211,35 @@ void drawSaveScreen(const SaveScreen& screen, bool hasGame, std::optional<int> s
         const Rectangle row = rowBounds(i - start);
         const int y = static_cast<int>(row.y);
         box(row, screen.number == entry.number ? TINT : SOFT);
-        label(TextFormat(sourceNumber == entry.number ? "存档 %d  /  来源" : "存档 %d", entry.number),
+        label(TextFormat(sourceNumber == entry.number ? tr("Save %d   /   Current", "存档 %d  /  来源")
+                                                      : tr("Save %d", "存档 %d"),
+                         entry.number),
               LIST_LEFT + 16, y + 6, 21);
         label(formatSaveTime(entry).c_str(), LIST_LEFT + 16, y + 33, 18, MUTED);
-        const char* status = entry.winner       ? TextFormat("%s胜", sideName(*entry.winner))
-                             : entry.playerSide ? "进行中"
-                                                : "无法读取";
+        const char* status = entry.winner       ? TextFormat(tr("%s won", "%s胜"), sideName(*entry.winner))
+                             : entry.playerSide ? tr("In play", "进行中")
+                                                : tr("Unreadable", "无法读取");
         label(status, LIST_LEFT + 284, y + 20, 20, MUTED);
     }
-    if (screen.entries.empty()) label("暂无存档", LIST_LEFT, 139, 23, MUTED);
-    drawButton(PREVIOUS, "上一页", screen.page > 0, SOFT);
-    drawButton(NEXT, "下一页", screen.page + 1 < pageCount(screen), SOFT);
-    drawCenteredText(TextFormat("%d / %d", int(screen.page) + 1, int(pageCount(screen))), 242, 559, 21,
-                     MUTED);
-    drawSavePreview(screen);
+    if (screen.entries.empty()) label(tr("No saved games", "暂无存档"), LIST_LEFT, 139, 23, MUTED);
+    drawButton(PREVIOUS, tr("Previous", "上一页"), screen.page > 0, SOFT);
+    drawButton(NEXT, tr("Next", "下一页"), screen.page + 1 < pageCount(screen), SOFT);
+    drawCenteredText(TextFormat("%d / %d", int(screen.page) + 1, int(pageCount(screen))), 242, 559, 21, MUTED);
 
     const bool finished = screen.preview && hasWon(screen.preview->state);
     if (screen.confirmation) {
         label(confirmPrompt(*screen.confirmation, *screen.number, finished), LIST_LEFT, 615, 19, INK);
-        drawButton(LOAD, "确认", true, *screen.confirmation == GuiSaveAction::Delete ? RED_PIECE : INK);
-        drawButton(CANCEL, "取消");
+        drawButton(LOAD, tr("Confirm", "确认"), true,
+                   *screen.confirmation == GuiSaveAction::Delete ? RED_PIECE : INK);
+        drawButton(CANCEL, tr("Cancel", "取消"));
     } else {
         label(screen.message.c_str(), LIST_LEFT, 615, 19, INK);
-        drawButton(SAVE_NEW, "新建存档", hasGame);
-        drawButton(OVERWRITE, "覆盖", hasGame && screen.number.has_value());
-        drawButton(DELETE_SAVE, "删除", screen.number.has_value(), RED_PIECE);
-        drawButton(LOAD, finished ? "查看终局" : "载入", screen.preview.has_value());
-        drawButton(REPLAY, "复盘", screen.preview.has_value());
-        drawButton(CANCEL, "返回", true, SOFT);
+        drawButton(SAVE_NEW, tr("New save", "新建存档"), hasGame);
+        drawButton(OVERWRITE, tr("Overwrite", "覆盖"), hasGame && screen.number.has_value());
+        drawButton(DELETE_SAVE, tr("Delete", "删除"), screen.number.has_value(), RED_PIECE);
+        drawButton(LOAD, finished ? tr("View result", "查看终局") : tr("Load", "载入"),
+                   screen.preview.has_value());
+        drawButton(REPLAY, tr("Replay", "复盘"), screen.preview.has_value());
+        drawButton(CANCEL, tr("Back", "返回"), true, SOFT);
     }
 }

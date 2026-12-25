@@ -68,7 +68,7 @@ void updateVariation(Replay& r, Vector2 mouse, bool click) {
         r.hint = chooseLocalMove(pos.state, moves);
         r.selected = r.hint->from;
     }
-    if (auto square = squareAt(GAME_BOARD, mouse)) {
+    if (auto square = squareAt(GAME_BOARD, pos.state.board, mouse)) {
         for (const auto& m : moves)
             if (r.selected && sameSquare(m.from, *r.selected) && sameSquare(m.to, *square)) {
                 auto next = pos.state;
@@ -89,22 +89,26 @@ void updateVariation(Replay& r, Vector2 mouse, bool click) {
 void drawVariation(const Replay& r) {
     const auto& pos = r.variation.back();
     const bool over = hasWon(pos.state);
-    header("复盘  /  试走分支");
-    drawButton(BACK, "返回", true, SOFT);
     drawBoard(GAME_BOARD, pos.state.board, r.selected,
               over ? std::vector<Move>{} : getLegalMoves(pos.state, pos.die), r.hint);
+    header(tr("Variation", "复盘  /  试走分支"));
+    drawButton(BACK, tr("Back", "返回"), true, SOFT);
     boardLegend();
-    label(TextFormat("从第 %d 手开始   /   已试走 %d 手", std::max(1, r.step), int(r.variation.size()) - 1),
+    label(TextFormat(tr("From move %d    ·    Moves tried %d", "从第 %d 手开始   /   已试走 %d 手"),
+                     std::max(1, r.step), int(r.variation.size()) - 1),
           PANEL, 143, 21, MUTED);
-    label(TextFormat("%s%s", sideName(pos.state.currentSide), over ? "获胜" : "走棋"), PANEL, 191, 39);
-    label("选择模拟骰点", PANEL, 274, 22);
+    label(TextFormat("%s%s", sideName(pos.state.currentSide),
+                     over ? tr(" wins", "获胜") : tr(" to move", "走棋")),
+          PANEL, 191, 39);
+    label(tr("Choose a roll", "选择模拟骰点"), PANEL, 274, 22);
     for (int n = 1; n <= 6; ++n)
         drawButton(dieBounds(n), TextFormat("%d", n), !over, n == pos.die ? GREEN : SOFT);
-    label("可替双方选点和走棋，原棋局保持不变。", PANEL, 398, 20, MUTED);
+    label(tr("Try either side without changing the game.", "可替双方选点和走棋，原棋局保持不变。"), PANEL, 398,
+          20, MUTED);
     if (r.hint) label(moveText(*r.hint), PANEL, 448, 24, GOLD);
-    drawButton(BACK_ONE, "撤销试走", r.variation.size() > 1, SOFT);
-    drawButton(SUGGEST, "提示", !over, TINT);
-    drawButton(LEAVE, "返回原棋谱");
+    drawButton(BACK_ONE, tr("Undo move", "撤销试走"), r.variation.size() > 1, SOFT);
+    drawButton(SUGGEST, tr("Hint", "提示"), !over, TINT);
+    drawButton(LEAVE, tr("Back to replay", "返回原棋谱"));
 }
 
 void drawGraph(const Replay& r, const LocalGame& game) {
@@ -120,7 +124,7 @@ void drawGraph(const Replay& r, const LocalGame& game) {
     };
     double range = 5;
     for (int i = 0; i <= count; ++i) range = std::max(range, std::abs(scoreAt(i)));
-    label(TextFormat("红方 %+.2f", scoreAt(r.step)), PANEL + 224, 109, 21, MUTED);
+    label(TextFormat(tr("Red %+.2f", "红方 %+.2f"), scoreAt(r.step)), PANEL + 224, 109, 21, MUTED);
     auto point = [&](int step) {
         return Vector2{GRAPH.x + step * GRAPH.width / count, middle - float(scoreAt(step) / range) * 39};
     };
@@ -183,7 +187,8 @@ bool updateReplay(Replay& r, const LocalGame& game, Vector2 mouse, bool click) {
         r.playing = false;
     }
     const float wheel = GetMouseWheelMove();
-    if (wheel) r.firstRow = std::clamp(r.firstRow + (wheel > 0 ? -1 : 1), 0, std::max(0, count - ROWS));
+    if (wheel && mouse.x >= PANEL)
+        r.firstRow = std::clamp(r.firstRow + (wheel > 0 ? -1 : 1), 0, std::max(0, count - ROWS));
     for (int j = 0; j < ROWS && j + r.firstRow < count; ++j) {
         if (hit(rowBounds(j))) {
             r.playing = false;
@@ -204,39 +209,43 @@ void drawReplay(const Replay& r, const LocalGame& game) {
         return;
     }
     const int count = int(game.history.size());
-    header(TextFormat("棋局复盘    %d / %d", r.step, count));
-    drawButton(BRANCH, "从此手试走", true, TINT);
-    drawButton(BACK, "返回", true, SOFT);
-    label("局面评价", PANEL, 105, 27);
-    label("红优在上 / 蓝优在下     三步搜索评分", PANEL, 141, 19, MUTED);
-    drawGraph(r, game);
     const auto& after = r.step == count ? game.state : game.history[r.step].before;
+    if (!r.step)
+        drawBoard(GAME_BOARD, after.board);
+    else if (r.showBest) {
+        auto best = game.history[r.step - 1].before;
+        const auto suggestion = r.analysis[r.step - 1].suggestion;
+        applyMove(best, suggestion);
+        drawBoard(GAME_BOARD, best.board, {}, {}, suggestion);
+    } else
+        drawBoard(GAME_BOARD, after.board, {}, {}, game.history[r.step - 1].move);
+    header(TextFormat(tr("Replay   %d / %d", "棋局复盘  %d/%d"), r.step, count));
+    drawButton(BRANCH, tr("Try a line", "从此手试走"), true, TINT);
+    drawButton(BACK, tr("Back", "返回"), true, SOFT);
+    label(tr("Evaluation", "局面评价"), PANEL, 105, 27);
+    label(tr("Red above, Blue below    ·    Depth 3", "红优在上 / 蓝优在下     三步搜索评分"), PANEL, 141, 19,
+          MUTED);
+    drawGraph(r, game);
     if (r.step) {
         const auto& turn = game.history[r.step - 1];
         const auto& a = r.analysis[r.step - 1];
-        if (r.showBest) {
-            auto best = turn.before;
-            applyMove(best, a.suggestion);
-            drawBoard(GAME_BOARD, best.board, {}, {}, a.suggestion);
-        } else
-            drawBoard(GAME_BOARD, after.board, {}, {}, turn.move);
         auto line = [&](Rectangle rect, bool best, Move move, double score) {
             box(rect, best == r.showBest ? TINT : SOFT);
-            label(best ? "推荐" : "实战", PANEL + 10, int(rect.y) + 9, 21, GREEN);
+            label(best ? tr("Best", "推荐") : tr("Played", "实战"), PANEL + 10, int(rect.y) + 9, 21, GREEN);
             label(moveText(move), PANEL + 80, int(rect.y) + 9, 21);
             label(TextFormat("%+.2f", score), PANEL + 285, int(rect.y) + 9, 20);
         };
         line(ACTUAL, false, turn.move, a.actual);
         line(BEST, true, a.suggestion, a.best);
-        label(TextFormat("%s视角   骰点 %d   掷前期望 %+.2f", sideName(turn.before.currentSide), turn.die,
-                         a.expected),
+        label(TextFormat(tr("%s    ·    Roll %d    ·    Expected %+.2f", "%s视角   骰点 %d   掷前期望 %+.2f"),
+                         sideName(turn.before.currentSide), turn.die, a.expected),
               PANEL, 381, 20, MUTED);
         const double luck = std::abs(a.luck()) < .005 ? 0 : a.luck();
-        label(TextFormat("运气 %+.2f", luck), PANEL, 415, 23, luck >= 0 ? GREEN : GOLD);
-        label(TextFormat("决策损失 %.2f", a.loss()), PANEL + 184, 415, 23, a.loss() >= MISTAKE ? GOLD : INK);
+        label(TextFormat(tr("Luck %+.2f", "运气 %+.2f"), luck), PANEL, 415, 23, luck >= 0 ? GREEN : GOLD);
+        label(TextFormat(tr("Loss %.2f", "决策损失 %.2f"), a.loss()), PANEL + 184, 415, 23,
+              a.loss() >= MISTAKE ? GOLD : INK);
     } else {
-        drawBoard(GAME_BOARD, after.board);
-        label(count ? "全局累计" : "还没有走棋记录", PANEL, 280, 23);
+        label(count ? tr("Game totals", "全局累计") : tr("No moves yet", "还没有走棋记录"), PANEL, 280, 23);
         if (count) {
             for (int side : {RED, BLUE}) {
                 double luck = 0, loss = 0;
@@ -247,15 +256,16 @@ void drawReplay(const Replay& r, const LocalGame& game) {
                     }
                 const int y = side == RED ? 314 : 345;
                 label(sideName(side), PANEL, y, 20, side == RED ? RED_PIECE : BLUE_PIECE);
-                label(TextFormat("运气 %+.2f", std::abs(luck) < .005 ? 0 : luck), PANEL + 61, y, 20);
-                label(TextFormat("决策损失 %.2f", loss), PANEL + 205, y, 20);
+                label(TextFormat(tr("Luck %+.2f", "运气 %+.2f"), std::abs(luck) < .005 ? 0 : luck), PANEL + 61,
+                      y, 20);
+                label(TextFormat(tr("Loss %.2f", "决策损失 %.2f"), loss), PANEL + 205, y, 20);
             }
         }
-        label("运气 = 推荐评分 - 掷前期望", PANEL, 382, 19, MUTED);
-        label("决策损失 = 推荐评分 - 实战评分", PANEL, 410, 19, MUTED);
+        label(tr("Luck = best score − expected score", "运气 = 推荐评分 - 掷前期望"), PANEL, 382, 19, MUTED);
+        label(tr("Loss = best score − actual score", "决策损失 = 推荐评分 - 实战评分"), PANEL, 410, 19, MUTED);
     }
-    label("棋谱", PANEL, 458, 22);
-    label("金点标记损失达到 5 分的手", PANEL + 106, 459, 18, GOLD);
+    label(tr("Moves", "棋谱"), PANEL, 458, 22);
+    label(tr("Gold marks losses of 5 or more", "金点标记损失达到 5 分的手"), PANEL + 106, 459, 18, GOLD);
     for (int j = 0; j < ROWS && j + r.firstRow < count; ++j) {
         const int index = r.firstRow + j;
         const auto& t = game.history[index];
@@ -265,7 +275,7 @@ void drawReplay(const Replay& r, const LocalGame& game) {
         label(TextFormat("%02d", index + 1), PANEL + 7, y, 19, MUTED);
         label(sideName(t.before.currentSide), PANEL + 46, y, 19,
               t.before.currentSide == RED ? RED_PIECE : BLUE_PIECE);
-        label(TextFormat("骰 %d", t.die), PANEL + 105, y, 19);
+        label(TextFormat(tr("Roll %d", "骰 %d"), t.die), PANEL + 105, y, 19);
         label(moveText(t.move), PANEL + 174, y, 19);
         if (r.analysis[index].loss() >= MISTAKE) DrawCircle(PANEL + 363, y + 10, 5, GOLD);
     }
@@ -273,13 +283,14 @@ void drawReplay(const Replay& r, const LocalGame& game) {
     DrawRectangle(76, 705, 520, 7, EDGE);
     DrawRectangle(76, 705, int(x) - 76, 7, GREEN);
     DrawCircle(int(x), 708, 10, GREEN);
-    const char* caption = r.showBest      ? "推荐走法预览"
-                          : hasWon(after) ? TextFormat("终局  /  %s胜", sideName(after.currentSide))
-                          : r.step        ? "实战局面"
-                                          : "开局";
+    const char* caption = r.showBest      ? tr("Best move", "推荐走法预览")
+                          : hasWon(after) ? TextFormat(tr("Game over   /   %s wins", "终局  /  %s胜"),
+                                                       sideName(after.currentSide))
+                          : r.step        ? tr("Played position", "实战局面")
+                                          : tr("Starting position", "开局");
     drawCenteredText(caption, 336, 681, 18, MUTED);
-    drawButton(PREV, "上一步", r.step > 0, SOFT);
-    drawButton(PLAY, r.playing ? "暂停" : "播放", count > 0);
-    drawButton(NEXT, "下一步", r.step < count, SOFT);
+    drawButton(PREV, tr("Prev", "上一步"), r.step > 0, SOFT);
+    drawButton(PLAY, r.playing ? tr("Pause", "暂停") : tr("Play", "播放"), count > 0);
+    drawButton(NEXT, tr("Next", "下一步"), r.step < count, SOFT);
     drawButton(SPEED, TextFormat("%gx", SPEEDS[r.speed]), true, TINT);
 }

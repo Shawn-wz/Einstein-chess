@@ -20,7 +20,7 @@ if (($toolCount + [int][bool]$Gui) -gt 1) {
 }
 $program = 'Einstein-chess'
 if ($Gui) {
-    $sources = @('gui_main.cpp', 'gui_board.cpp', 'gui_saves.cpp', 'gui_replay.cpp',
+    $sources = @('gui_main.cpp', 'gui_board.cpp', 'gui_crystal.cpp', 'gui_saves.cpp', 'gui_replay.cpp',
                  'gui_analysis.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp',
                  'network.cpp', 'value.cpp', 'value-search.cpp')
     $buildDir = Join-Path $buildDir 'gui'
@@ -133,6 +133,17 @@ if ($Gui) {
         }
     }
     Set-Content -LiteralPath (Join-Path $buildDir 'gui_glyphs.inc') -Value ($points -join ',') -Encoding ASCII
+
+    # Share the WebGL demo's shader bodies with desktop OpenGL. Embed them so
+    # the packaged game does not depend on a working directory or JS runtime.
+    $materials = [IO.File]::ReadAllText((Join-Path $root 'demo/materials.js'))
+    $shaders = foreach ($stage in 'vertexSource', 'fragmentSource') {
+        $pattern = 'const ' + $stage + '\s*=\s*`#version 300 es([^`]+)`'
+        if ($materials -notmatch $pattern) { throw "Missing $stage in demo/materials.js" }
+        $body = $Matches[1].Replace('precision highp float;', '')
+        'constexpr char ' + $stage + '[] = R"glsl(#version 330 core' + $body + ')glsl";'
+    }
+    Set-Content -LiteralPath (Join-Path $buildDir 'gui_shaders.inc') -Value $shaders -Encoding ASCII
 }
 
 # 4. Windows locks a running executable. Stop only the build being replaced.

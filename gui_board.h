@@ -10,10 +10,10 @@
 #include <optional>
 #include <vector>
 
-inline constexpr Color BACKGROUND{248, 246, 239, 255}, INK{32, 54, 50, 255}, MUTED{87, 105, 97, 255};
-inline constexpr Color RED_PIECE{198, 66, 54, 255}, BLUE_PIECE{36, 98, 162, 255};
-inline constexpr Color GREEN{21, 92, 77, 255}, TINT{219, 234, 222, 255}, EDGE{219, 221, 208, 255};
-inline constexpr Color GOLD{170, 96, 10, 255}, SOFT{238, 237, 228, 255};
+inline constexpr Color BACKGROUND{7, 14, 20, 255}, INK{249, 238, 215, 255}, MUTED{175, 192, 198, 255};
+inline constexpr Color RED_PIECE{234, 82, 91, 255}, BLUE_PIECE{63, 157, 239, 255};
+inline constexpr Color GREEN{111, 214, 182, 255}, TINT{44, 68, 75, 255}, EDGE{61, 78, 83, 255};
+inline constexpr Color GOLD{231, 194, 130, 255}, SOFT{26, 41, 50, 255};
 
 using Board = decltype(GameState::board);
 struct BoardLayout {
@@ -24,20 +24,24 @@ inline constexpr BoardLayout GAME_BOARD{76, 135, 104};
 inline constexpr int PANEL = 666, PANEL_WIDTH = 380;
 inline constexpr Rectangle BACK{932, 20, 118, 44};
 
+const char* tr(const char* english, const char* chinese);
+void toggleLanguage();
+void setChinese(bool enabled);
+void drawLanguageSwitch(Rectangle bounds);
 void initFonts();
 void freeFonts();
 Vector2 uiMouse();
 Camera2D uiCamera();
-void label(const char* text, int x, int y, int size, Color color = INK, bool serif = false);
-void drawCenteredText(const char* text, int x, int y, int size, Color color, bool serif = false);
+void label(const char* text, int x, int y, int size, Color color = INK, bool numeric = false);
+void drawCenteredText(const char* text, int x, int y, int size, Color color, bool numeric = false);
 void box(Rectangle rect, Color color, float radius = 10);
-void drawButton(Rectangle bounds, const char* text, bool enabled = true, Color color = GREEN);
+void drawButton(Rectangle bounds, const char* text, bool enabled = true, Color color = GOLD);
 void header(const char* section);
 void dice(int x, int y, int die);
 void disc(int x, int y, int radius, int piece);
 const char* sideName(int side);
 bool sameSquare(Position a, Position b);
-std::optional<Position> squareAt(BoardLayout layout, Vector2 mouse);
+std::optional<Position> squareAt(BoardLayout layout, const Board& board, Vector2 mouse);
 void drawBoard(BoardLayout layout, const Board& board, const std::optional<Position>& selected = std::nullopt,
                const std::vector<Move>& moves = {}, const std::optional<Move>& markedMove = std::nullopt,
                const std::optional<Move>& previous = std::nullopt);

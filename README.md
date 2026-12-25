@@ -30,7 +30,11 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 .\build\gui\Einstein-chess.exe
 ```
 
-进入「新对局」后选择阵营和难度，点击两枚己方棋子交换位置，或随机布阵。空格掷骰，H 查看提示，Ctrl+Z 悔棋。点击「走法分析」查看候选评分、必胜和危险走法。图形版使用 Windows 黑体，构建脚本将 GLFW 和 V5 权重复制到可执行文件旁。
+图形版默认使用英语。点击主菜单右上角的 English 或中文选择语言，也可在任意页面按 F2 切换，当前对局保持不变。
+
+图形版默认显示 3D 水晶棋子和石质棋盘。按住鼠标左键拖动旋转，滚轮缩放，按 V 切换俯视，R 复位，F11 切换无边框全屏。旋转只改变视角，棋盘边缘的坐标随棋盘转动。
+
+进入「新对局」后选择阵营和难度，点击两枚己方棋子交换位置，或随机布阵。空格掷骰，H 查看提示，Ctrl+Z 悔棋。点击「走法分析」查看候选评分、必胜和危险走法。构建脚本将 GLFW 和 V5 权重复制到可执行文件旁。
 
 图形版提供入门、简单、普通、困难、大师及自定义难度。自定义可选择手工评估或 V5 价值网络、最大深度和时间上限。普通难度沿用三步搜索。
 
@@ -70,6 +74,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 | [`game.cpp`](game.cpp)、[`ai.cpp`](ai.cpp) | 棋规、合法走法、胜负判定和搜索 |
 | [`local_game.cpp`](local_game.cpp)、[`save.cpp`](save.cpp) | 本地对局状态、悔棋和存档 |
 | [`main.cpp`](main.cpp)、[`gui_main.cpp`](gui_main.cpp)、[`botzone.cpp`](botzone.cpp) | 终端版、图形版和 Botzone 入口 |
+| [`gui_crystal.cpp`](gui_crystal.cpp)、[`demo/materials.js`](demo/materials.js) | 原生 3D 棋盘、相机、鼠标点选和与网页演示共用的着色器 |
 | [`training/`](training/)、[`models/`](models/) | 样本导出与训练工具、模型权重 |
 | [开发注意事项](documents/development-notes.md) | 构建配置、详细操作和 AI 工具命令 |
 | [开发计划](documents/guideline.md) | 课程项目的功能目标和开发里程碑 |

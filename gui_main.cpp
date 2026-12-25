@@ -1,4 +1,5 @@
 #include "gui_replay.h"
+#include "gui_crystal.h"
 #include "gui_saves.h"
 
 #include <algorithm>
@@ -17,13 +18,24 @@ constexpr Rectangle SAVES{808, 20, 106, 44}, REPLAY{684, 20, 106, 44};
 constexpr Rectangle GAME_TAB{666, 226, 102, 54}, ANALYSIS_TAB{788, 226, 139, 54}, ROLL{666, 532, 380, 57},
     HINT{666, 622, 180, 57}, UNDO{862, 622, 184, 57};
 constexpr OpeningOrder DEFAULT_OPENING{1, 2, 3, 4, 5, 6};
-constexpr const char* LEVEL_NAMES[] = {"入门", "简单", "普通", "困难", "大师", "自定义"};
-constexpr const char* DESCRIPTIONS[] = {"随机选择合法走法",
-                                        "贪心策略，优先得子和推进",
-                                        "三步搜索，考虑后续骰点",
-                                        "手工评估，最多搜索 5 层 / 50 ms",
-                                        "V5 价值网络，限时搜索 50 ms",
-                                        ""};
+const char* levelName(int i) {
+    constexpr const char* en[] = {"Beginner", "Easy", "Normal", "Hard", "Master", "Custom"};
+    constexpr const char* zh[] = {"入门", "简单", "普通", "困难", "大师", "自定义"};
+    return tr(en[i], zh[i]);
+}
+const char* description(Level level) {
+    switch (level) {
+    case Level::Random: return tr("Chooses a legal move at random.", "随机选择合法走法");
+    case Level::Greedy: return tr("Favors captures and forward moves.", "优先吃子和推进");
+    case Level::Normal: return tr("Looks three moves ahead, including rolls.", "搜索三层，考虑后续骰点");
+    case Level::Hard: return tr("Heuristic search, up to 5 plies or 50 ms.", "手工评估，最多搜索 5 层或 50 ms");
+    case Level::Master: return tr("V5 value network, 50 ms per move.", "V5 价值网络，限时搜索 50 ms");
+    case Level::Custom: return "";
+    }
+    return "";
+}
+constexpr Rectangle LANGUAGE{878, 20, 168, 44};
+
 Rectangle levelRect(int i) { return {666.f + (i % 3) * 130, 293.f + (i / 3) * 59, 120, 49}; }
 Rectangle optionRect(int i) { return {666, 337.f + i * 48, 380, 44}; }
 
@@ -59,6 +71,7 @@ Board openingBoard(const GuiState& gui) {
 }
 
 void resetTurn(GuiState& gui) {
+    crystal::stopAnimation();
     gui.hint.reset();
     gui.selected.reset();
     gui.analysis.reset();
@@ -112,11 +125,10 @@ void clickOpening(GuiState& gui, Vector2 mouse) {
         std::shuffle(opening.begin(), opening.end(), gui.setupRandom);
         gui.selected.reset();
     }
-    if (auto square = squareAt(GAME_BOARD, mouse)) {
+    if (auto square = squareAt(GAME_BOARD, openingBoard(gui), mouse)) {
         const auto& squares = getOpeningSquares(gui.openingSide);
         auto position = [&](Position p) {
-            return std::find_if(squares.begin(), squares.end(),
-                                [&](Position q) { return sameSquare(p, q); }) -
+            return std::find_if(squares.begin(), squares.end(), [&](Position q) { return sameSquare(p, q); }) -
                    squares.begin();
         };
         auto index = position(*square);
@@ -144,6 +156,7 @@ void selectMove(GuiState& gui, Position square) {
         if (gui.selected && sameSquare(move.from, *gui.selected) && sameSquare(move.to, square) &&
             playPlayerMove(game, move)) {
             resetTurn(gui);
+            crystal::animate(game.history.back().before.board, move);
             return;
         }
     gui.hint.reset();
@@ -205,14 +218,16 @@ void clickGame(GuiState& gui, Vector2 mouse) {
                 gui.selected = gui.hint->from;
             }
     }
-    if (auto square = squareAt(GAME_BOARD, mouse)) selectMove(gui, *square);
+    if (auto square = squareAt(GAME_BOARD, g.state.board, mouse)) selectMove(gui, *square);
 }
 
 void handleClick(GuiState& gui, Vector2 mouse) {
     auto hit = [&](Rectangle rect) { return CheckCollisionPointRec(mouse, rect); };
     switch (gui.page) {
     case Page::Menu:
-        if (hit(NEW_GAME)) {
+        if (hit(LANGUAGE))
+            setChinese(mouse.x >= LANGUAGE.x + LANGUAGE.width / 2 + 6);
+        else if (hit(NEW_GAME)) {
             gui.page = Page::Opening;
             gui.selected.reset();
             gui.opening = DEFAULT_OPENING;
@@ -224,29 +239,18 @@ void handleClick(GuiState& gui, Vector2 mouse) {
         else if (hit(EXIT_GAME))
             gui.quit = true;
         break;
-    case Page::Opening:
-        clickOpening(gui, mouse);
-        break;
-    case Page::Game:
-        clickGame(gui, mouse);
-        break;
+    case Page::Opening: clickOpening(gui, mouse); break;
+    case Page::Game: clickGame(gui, mouse); break;
     case Page::Saves:
         switch (clickSaveScreen(gui.saves, mouse, gui.game, gui.sourceSave)) {
-        case SaveScreenResult::Back:
-            gui.page = gui.returnFromSaves;
-            break;
+        case SaveScreenResult::Back: gui.page = gui.returnFromSaves; break;
         case SaveScreenResult::Loaded:
             resetTurn(gui);
             gui.page = Page::Game;
             break;
-        case SaveScreenResult::ViewResult:
-            gui.page = Page::SavedResult;
-            break;
-        case SaveScreenResult::Replay:
-            showReplay(gui);
-            break;
-        case SaveScreenResult::Stay:
-            break;
+        case SaveScreenResult::ViewResult: gui.page = Page::SavedResult; break;
+        case SaveScreenResult::Replay: showReplay(gui); break;
+        case SaveScreenResult::Stay: break;
         }
         break;
     case Page::SavedResult:
@@ -255,8 +259,7 @@ void handleClick(GuiState& gui, Vector2 mouse) {
         else if (hit(ROLL) || hit(REPLAY))
             showReplay(gui);
         break;
-    case Page::Replay:
-        break;
+    case Page::Replay: break;
     }
 }
 
@@ -269,6 +272,7 @@ void advanceComputer(GuiState& gui) {
             if (!gui.discardReply) {
                 game = std::move(played);
                 resetTurn(gui);
+                crystal::animate(game.history.back().before.board, game.history.back().move);
             }
         }
         return;
@@ -286,39 +290,47 @@ void advanceComputer(GuiState& gui) {
 }
 
 void drawMenu(const GuiState& gui) {
-    header("爱因斯坦棋");
-    const Board sample = {
-        {{3, 0, 0, 0, 0}, {0, 0, 0, 2, 0}, {6, 1, 0, 4, -2}, {0, -3, -1, -4, -6}, {0, 0, 0, 0, 0}}};
+    static const Board sample = createGame(RED, DEFAULT_OPENING, {4, 5, 6, 3, 2, 1}).board;
     drawBoard(GAME_BOARD, gui.game ? gui.game->state.board : sample);
-    drawCenteredText(gui.game ? "当前棋局" : "红方前往右下角   /   蓝方前往左上角", 336, 708, 21, MUTED);
-    label("爱因斯坦棋", PANEL, 155, 53);
-    label("5 × 5 棋盘  /  六面骰  /  红方先行", PANEL, 225, 20, MUTED);
-    drawButton(NEW_GAME, "新对局");
-    drawButton(CONTINUE_GAME, gui.game && hasWon(gui.game->state) ? "查看终局" : "继续对局",
+    header(tr("Menu", "主菜单"));
+    drawLanguageSwitch(LANGUAGE);
+    drawCenteredText(tr("Drag to rotate   ·   Scroll to zoom   ·   F11 full screen",
+                        "拖动旋转   /   滚轮缩放   /   F11 全屏"),
+                     336, 708, 19, MUTED);
+    drawCenteredText(tr("Einstein Chess", "爱因斯坦棋"), 856, 172, 52, INK);
+    drawCenteredText(
+        tr("5 × 5 board    ·    One die    ·    Red moves first", "5 × 5 棋盘   /   六面骰   /   红方先行"),
+        856, 229, 19, GOLD);
+    drawButton(NEW_GAME, tr("New game", "新对局"));
+    drawButton(CONTINUE_GAME,
+               gui.game && hasWon(gui.game->state) ? tr("View result", "查看终局")
+                                                   : tr("Resume game", "继续对局"),
                gui.game.has_value(), TINT);
-    drawButton(SAVE_FILES, "存档与复盘", true, SOFT);
-    drawButton(EXIT_GAME, "退出", true, SOFT);
+    drawButton(SAVE_FILES, tr("Saves & replays", "存档与复盘"), true, SOFT);
+    drawButton(EXIT_GAME, tr("Quit", "退出"), true, SOFT);
 }
 
 void drawOpening(const GuiState& gui) {
-    header("新对局  /  布阵");
-    drawButton(BACK, "返回", true, SOFT);
     drawBoard(GAME_BOARD, openingBoard(gui), gui.selected);
-    label("依次点击两枚棋子交换位置", 76, 698, 21, MUTED);
-    drawButton(SHUFFLE, "随机布阵", true, TINT);
-    label("选择阵营", PANEL, 118, 26);
-    drawButton(PLAY_RED, "红方先手", true, gui.openingSide == RED ? RED_PIECE : SOFT);
-    drawButton(PLAY_BLUE, "蓝方后手", true, gui.openingSide == BLUE ? BLUE_PIECE : SOFT);
-    label("电脑难度", PANEL, 245, 26);
+    header(tr("Game setup", "新对局  /  布阵"));
+    drawButton(BACK, tr("Back", "返回"), true, SOFT);
+    label(tr("Click two pieces to swap them.", "依次点击两枚棋子交换位置"), 76, 698, 21, MUTED);
+    drawButton(SHUFFLE, tr("Shuffle", "随机布阵"), true, TINT);
+    label(tr("Choose your side", "选择阵营"), PANEL, 118, 26);
+    drawButton(PLAY_RED, tr("Red  ·  First", "红方先手"), true, gui.openingSide == RED ? RED_PIECE : SOFT);
+    drawButton(PLAY_BLUE, tr("Blue  ·  Second", "蓝方后手"), true, gui.openingSide == BLUE ? BLUE_PIECE : SOFT);
+    label(tr("Difficulty", "电脑难度"), PANEL, 245, 26);
     const auto& cfg = gui.settings;
     for (int i = 0; i < 6; ++i)
-        drawButton(levelRect(i), LEVEL_NAMES[i], i != int(Level::Master) || bool(gui.network),
-                   i == int(cfg.level) ? GREEN : SOFT);
+        drawButton(levelRect(i), levelName(i), i != int(Level::Master) || bool(gui.network),
+                   i == int(cfg.level) ? GOLD : SOFT);
     if (cfg.level == Level::Custom) {
-        drawButton(MODEL, cfg.neural ? "评估模型   V5 价值网络" : "评估模型   手工评估", bool(gui.network),
-                   TINT);
-        label("最大搜索深度", PANEL, 499, 21);
-        label("时间上限 (ms)", PANEL, 552, 21);
+        drawButton(MODEL,
+                   cfg.neural ? tr("Evaluation   ·   V5 value network", "评估模型   V5 价值网络")
+                              : tr("Evaluation   ·   Heuristic", "评估模型   手工评估"),
+                   bool(gui.network), TINT);
+        label(tr("Search depth", "最大搜索深度"), PANEL, 499, 21);
+        label(tr("Time limit (ms)", "时间上限 (ms)"), PANEL, 552, 21);
         drawButton(DEPTH_DOWN, "-", cfg.depth > 1, SOFT);
         drawButton(DEPTH_UP, "+", cfg.depth < 12, SOFT);
         drawButton(TIME_DOWN, "-", cfg.milliseconds > 10, SOFT);
@@ -326,13 +338,15 @@ void drawOpening(const GuiState& gui) {
         drawCenteredText(TextFormat("%d", cfg.depth), 961, 510, 21, INK);
         drawCenteredText(TextFormat("%d", cfg.milliseconds), 961, 563, 21, INK);
     } else
-        label(DESCRIPTIONS[int(cfg.level)], PANEL, 442, 22, MUTED);
-    if (!gui.network) label("未找到 V5 权重，仅使用手工评估", PANEL, 594, 19, GOLD);
-    drawButton(START, "开始对局");
+        label(description(cfg.level), PANEL, 442, 22, MUTED);
+    if (!gui.network)
+        label(tr("V5 unavailable. Using heuristic evaluation.", "未找到 V5 权重，仅使用手工评估"), PANEL, 594,
+              19, GOLD);
+    drawButton(START, tr("Start game", "开始对局"));
 }
 
 void drawPieces(const GameState& state, int side, int y) {
-    label(side == state.playerSide ? "你" : "电脑", PANEL, y - 12, 22);
+    label(side == state.playerSide ? tr("You", "你") : tr("AI", "电脑"), PANEL, y - 12, 22);
     for (int n = 1; n <= 6; ++n) {
         int x = PANEL + 57 + n * 49;
         if (state.piecePositions.count(side * n))
@@ -347,8 +361,9 @@ void drawPieces(const GameState& state, int side, int y) {
 
 void drawAnalysis(const GuiState& gui, const GameState& state) {
     const auto& a = *gui.analysis;
-    label(TextFormat("搜索 3 层   %.2f ms   /   %s评分", a.milliseconds, sideName(state.currentSide)), PANEL,
-          298, 20, MUTED);
+    label(TextFormat(tr("Depth 3    ·    %.2f ms    ·    Score for %s", "搜索 3 层   %.2f ms   /   %s评分"),
+                     a.milliseconds, sideName(state.currentSide)),
+          PANEL, 298, 20, MUTED);
     for (int i = 0; i < int(a.ranked.size()); ++i) {
         const auto& candidate = a.ranked[i];
         const auto& result = candidate.result;
@@ -360,13 +375,15 @@ void drawAnalysis(const GuiState& gui, const GameState& state) {
         disc(PANEL + 24, y, 14, state.board[m.from.row][m.from.col]);
         label(TextFormat("> (%d,%d)", m.to.col + 1, m.to.row + 1), PANEL + 50, y - 10, 21);
         if (result.winsImmediately)
-            label("立即获胜", PANEL + 161, y - 10, 19, GREEN);
+            label(tr("Win now", "立即获胜"), PANEL + 161, y - 10, 19, GREEN);
         else if (candidate.losingRolls)
-            label(TextFormat("危险 %d/6", candidate.losingRolls), PANEL + 161, y - 10, 19, GOLD);
+            label(TextFormat(tr("Risk %d/6", "危险 %d/6"), candidate.losingRolls), PANEL + 161, y - 10, 19,
+                  GOLD);
         label(TextFormat("%+.2f", result.score), PANEL + 285, y - 11, 21, INK);
     }
-    label("点击行预览，在棋盘上落子", PANEL, 645, 20, GREEN);
-    label("危险表示对手下一手可获胜的骰点占比", PANEL, 682, 19, MUTED);
+    label(tr("Select a move to preview it on the board.", "点击行预览，在棋盘上落子"), PANEL, 645, 20, GREEN);
+    label(tr("Risk shows how many rolls win for the AI.", "危险表示对手下一手可获胜的骰点占比"), PANEL, 682, 19,
+          MUTED);
 }
 
 void drawGame(const GuiState& gui, bool saved = false) {
@@ -376,41 +393,42 @@ void drawGame(const GuiState& gui, bool saved = false) {
     const bool ready = player && game.die && !finished;
     const auto moves = ready ? getLegalMoves(state, game.die) : std::vector<Move>{};
     const auto last = game.history.empty() ? std::optional<Move>{} : game.history.back().move;
-    header(
-        TextFormat("%s  /  第 %d 手", saved ? "存档终局" : "人机对弈", int(game.history.size()) + !finished));
-    drawButton(REPLAY, "复盘", true, SOFT);
-    if (!saved) drawButton(SAVES, "存档", true, SOFT);
-    drawButton(BACK, saved ? "返回" : "主菜单", true, SOFT);
     drawBoard(GAME_BOARD, state.board, ready ? gui.selected : std::nullopt, moves,
               ready ? gui.hint : std::nullopt, last);
+    header(TextFormat(tr("%s   /   Move %d", "%s / 第%d手"),
+                      saved ? tr("Result", "存档终局") : tr("Vs AI", "人机对弈"),
+                      int(game.history.size()) + !finished));
+    drawButton(REPLAY, tr("Replay", "复盘"), true, SOFT);
+    if (!saved) drawButton(SAVES, tr("Saves", "存档"), true, SOFT);
+    drawButton(BACK, saved ? tr("Back", "返回") : tr("Menu", "主菜单"), true, SOFT);
     if (!finished)
         boardLegend();
     else
-        drawCenteredText("对局结束", 336, 708, 23, GREEN);
+        drawCenteredText(tr("Game over", "对局结束"), 336, 708, 23, GREEN);
     const bool missing = usesNetwork(game.computer) && !gui.network;
     if (missing)
-        label("V5 缺失，改用手工评估", PANEL, 120, 20, GOLD);
+        label(tr("V5 unavailable. Using heuristics.", "V5 缺失，改用手工评估"), PANEL, 120, 20, GOLD);
     else
-        label(TextFormat("你执%s  /  电脑 · %s", sideName(state.playerSide),
-                         LEVEL_NAMES[int(game.computer.level)]),
+        label(TextFormat(tr("You play %s    ·    %s AI", "你执%s  /  电脑 · %s"), sideName(state.playerSide),
+                         levelName(int(game.computer.level))),
               PANEL, 120, 20, MUTED);
     if (finished) {
-        label(TextFormat("%s获胜", sideName(state.currentSide)), PANEL, 174, 43,
+        label(TextFormat(tr("%s wins", "%s获胜"), sideName(state.currentSide)), PANEL, 174, 43,
               state.currentSide == RED ? RED_PIECE : BLUE_PIECE);
-        label(player ? "你赢了" : "电脑获胜", PANEL, 240, 24, MUTED);
+        label(player ? tr("You won", "你赢了") : tr("The AI won", "电脑获胜"), PANEL, 240, 24, MUTED);
         drawPieces(state, state.playerSide, 360);
         drawPieces(state, -state.playerSide, 425);
-        drawButton(ROLL, "查看复盘与分析");
-        if (!saved) drawButton(UNDO, "悔棋", canUndo(game), TINT);
+        drawButton(ROLL, tr("Review game", "查看复盘与分析"));
+        if (!saved) drawButton(UNDO, tr("Undo", "悔棋"), canUndo(game), TINT);
         return;
     }
-    label(player ? "轮到你了" : "电脑思考中", PANEL, 156, 40);
+    label(player ? tr("Your turn", "轮到你了") : tr("AI thinking", "电脑思考中"), PANEL, 156, 43);
     dice(1000, 165, game.die);
     const Rectangle active = gui.analyzing ? ANALYSIS_TAB : GAME_TAB;
     DrawRectangle(PANEL, 278, PANEL_WIDTH, 2, EDGE);
     DrawRectangle(int(active.x), 276, int(active.width), 4, GREEN);
-    drawCenteredText("对弈", 717, 251, 23, gui.analyzing ? MUTED : GREEN);
-    drawCenteredText("走法分析", 857, 251, 23, gui.analyzing ? GREEN : ready ? MUTED : GRAY);
+    drawCenteredText(tr("Play", "对弈"), 717, 251, 23, gui.analyzing ? MUTED : GREEN);
+    drawCenteredText(tr("Analysis", "走法分析"), 857, 251, 23, gui.analyzing ? GREEN : ready ? MUTED : GRAY);
     if (gui.analyzing) {
         drawAnalysis(gui, state);
         return;
@@ -420,66 +438,71 @@ void drawGame(const GuiState& gui, bool saved = false) {
         int a = std::abs(state.board[first.row][first.col]),
             b = std::abs(state.board[lastFrom.row][lastFrom.col]);
         if (a != b)
-            label(TextFormat("掷出 %d 点，可走 %d 或 %d 号", game.die, a, b), PANEL, 307, 25);
+            label(TextFormat(tr("Rolled %d. Move %d or %d.", "掷出 %d 点，可走 %d 或 %d 号"), game.die, a, b),
+                  PANEL, 307, 25);
         else
-            label(TextFormat("掷出 %d 点，可走 %d 号", game.die, a), PANEL, 307, 25);
+            label(TextFormat(tr("Rolled %d. Move piece %d.", "掷出 %d 点，可走 %d 号"), game.die, a), PANEL,
+                  307, 25);
         if (gui.hint)
-            label(TextFormat("建议 %d 号走到 (%d,%d)",
+            label(TextFormat(tr("Try moving %d to (%d, %d).", "建议 %d 号走到 (%d,%d)"),
                              std::abs(state.board[gui.hint->from.row][gui.hint->from.col]),
                              gui.hint->to.col + 1, gui.hint->to.row + 1),
-                  PANEL, 351, 21, GOLD);
+                  PANEL, 351, 21, GREEN);
         else if (gui.selected)
-            label(TextFormat("已选 %d 号，点击目标格走棋",
+            label(TextFormat(tr("Choose a destination for piece %d.", "已选 %d 号，点击目标格走棋"),
                              std::abs(state.board[gui.selected->row][gui.selected->col])),
                   PANEL, 351, 21, MUTED);
         else
-            label("请选择一枚可走的棋子", PANEL, 351, 21, MUTED);
+            label(tr("Select a highlighted piece.", "请选择一枚可走的棋子"), PANEL, 351, 21, MUTED);
     } else {
-        label(player ? "掷骰决定可走的棋子" : TextFormat("电脑掷出 %d 点", game.die), PANEL, 307, 25);
+        label(player ? tr("Roll to see which piece can move.", "掷骰决定可走的棋子")
+                     : TextFormat(tr("The AI rolled %d.", "电脑掷出 %d 点"), game.die),
+              PANEL, 307, 25);
         if (last) {
             const auto& turn = game.history.back();
-            label(TextFormat("上手 %s掷 %d   (%d,%d) > (%d,%d)", sideName(turn.before.currentSide), turn.die,
-                             last->from.col + 1, last->from.row + 1, last->to.col + 1, last->to.row + 1),
-                  PANEL, 351, 20, MUTED);
+            label(
+                TextFormat(tr("%s rolled %d    ·    (%d, %d) to (%d, %d)", "上手 %s掷 %d   (%d,%d) > (%d,%d)"),
+                           sideName(turn.before.currentSide), turn.die, last->from.col + 1, last->from.row + 1,
+                           last->to.col + 1, last->to.row + 1),
+                PANEL, 351, 20, MUTED);
         }
     }
     drawPieces(state, state.playerSide, 422);
     DrawRectangle(PANEL, 453, PANEL_WIDTH, 2, EDGE);
     drawPieces(state, -state.playerSide, 485);
     if (!game.die && player)
-        drawButton(ROLL, "掷骰子   [ Space ]");
+        drawButton(ROLL, tr("Roll the die    [Space]", "掷骰子    [Space]"));
     else if (ready && !state.piecePositions.count(state.playerSide * game.die))
-        label("同号棋子已出局，改走最近的存活编号", PANEL, 551, 19, MUTED);
-    drawButton(HINT, "提示   H", ready, ready ? GREEN : SOFT);
-    drawButton(UNDO, "悔棋", canUndo(game), TINT);
+        label(tr("That piece is out. Play a nearby number.", "同号棋子已出局，改走最近的存活编号"), PANEL, 551,
+              19, MUTED);
+    drawButton(HINT, tr("Hint    [H]", "提示    [H]"), ready, ready ? GOLD : SOFT);
+    drawButton(UNDO, tr("Undo", "悔棋"), canUndo(game), TINT);
+    drawCenteredText(tr("Drag to rotate   ·   Scroll to zoom   ·   F11 full screen",
+                        "拖动旋转   /   滚轮缩放   /   F11 全屏"),
+                     856, 713, 17, MUTED);
 }
 
 void drawPage(const GuiState& gui) {
     switch (gui.page) {
-    case Page::Menu:
-        drawMenu(gui);
-        break;
-    case Page::Opening:
-        drawOpening(gui);
-        break;
-    case Page::Game:
-        drawGame(gui);
-        break;
-    case Page::Saves:
-        drawSaveScreen(gui.saves, gui.game.has_value(), gui.sourceSave);
-        break;
-    case Page::SavedResult:
-        drawGame(gui, true);
-        break;
-    case Page::Replay:
-        drawReplay(gui.replay, replayedGame(gui));
-        break;
+    case Page::Menu: drawMenu(gui); break;
+    case Page::Opening: drawOpening(gui); break;
+    case Page::Game: drawGame(gui); break;
+    case Page::Saves: drawSaveScreen(gui.saves, gui.game.has_value(), gui.sourceSave); break;
+    case Page::SavedResult: drawGame(gui, true); break;
+    case Page::Replay: drawReplay(gui.replay, replayedGame(gui)); break;
     }
+    if (gui.page != Page::Saves) crystal::controls();
 }
 
 void update(GuiState& gui) {
-    const bool click = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     const auto mouse = uiMouse();
+    const bool click =
+        crystal::processInput(mouse, IsMouseButtonPressed(MOUSE_BUTTON_LEFT), gui.page != Page::Saves);
+    if (IsKeyPressed(KEY_F2)) {
+        toggleLanguage();
+        gui.saves.message.clear();
+    }
+    if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
     if (gui.page == Page::Replay) {
         if (updateReplay(gui.replay, replayedGame(gui), mouse, click)) gui.page = gui.returnFromReplay;
         return;
