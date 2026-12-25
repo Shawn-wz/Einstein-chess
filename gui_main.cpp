@@ -1,229 +1,231 @@
-#include "gui_board.h"
 #include "gui_replay.h"
 #include "gui_saves.h"
-#include "local_game.h"
 
 #include <algorithm>
-#include <optional>
-#include <random>
-#include <utility>
-#include <vector>
+#include <filesystem>
+#include <fstream>
+#include <future>
 
 namespace {
-
-constexpr int WINDOW_WIDTH = 740;
-constexpr int WINDOW_HEIGHT = 560;
-constexpr int BOARD_LEFT = 72;
-constexpr int BOARD_TOP = 100;
-constexpr BoardLayout GAME_BOARD{BOARD_LEFT, BOARD_TOP, 80};
-constexpr int PANEL_LEFT = 512;
-constexpr double COMPUTER_DELAY = 0.35;
-
-constexpr Rectangle FIRST_BUTTON{260, 184, 220, 44};
-constexpr Rectangle SECOND_BUTTON{260, 244, 220, 44};
-constexpr Rectangle THIRD_BUTTON{260, 304, 220, 44};
-constexpr Rectangle EXIT_BUTTON{260, 364, 220, 44};
-constexpr Rectangle ACTION_BUTTON{PANEL_LEFT, 270, 192, 44};
-constexpr Rectangle HINT_BUTTON{PANEL_LEFT, 331, 90, 44};
-constexpr Rectangle UNDO_BUTTON{PANEL_LEFT + 102, 331, 90, 44};
-constexpr Rectangle SAVES_BUTTON{PANEL_LEFT, 392, 192, 44};
-constexpr Rectangle BACK_BUTTON{PANEL_LEFT, 456, 192, 44};
-
+constexpr Rectangle NEW_GAME{666, 286, 380, 63}, CONTINUE_GAME{666, 364, 380, 63},
+    SAVE_FILES{666, 442, 380, 63}, EXIT_GAME{666, 520, 380, 63};
+constexpr Rectangle PLAY_RED{666, 163, 182, 48}, PLAY_BLUE{864, 163, 182, 48}, START{666, 628, 380, 58},
+    SHUFFLE{412, 686, 184, 46};
+constexpr Rectangle MODEL{666, 433, 380, 44}, DEPTH_DOWN{876, 489, 48, 43}, DEPTH_UP{998, 489, 48, 43},
+    TIME_DOWN{876, 542, 48, 43}, TIME_UP{998, 542, 48, 43};
+constexpr Rectangle SAVES{808, 20, 106, 44}, REPLAY{684, 20, 106, 44};
+constexpr Rectangle GAME_TAB{666, 226, 102, 54}, ANALYSIS_TAB{788, 226, 139, 54}, ROLL{666, 532, 380, 57},
+    HINT{666, 622, 180, 57}, UNDO{862, 622, 184, 57};
 constexpr OpeningOrder DEFAULT_OPENING{1, 2, 3, 4, 5, 6};
+constexpr const char* LEVEL_NAMES[] = {"入门", "简单", "普通", "困难", "大师", "自定义"};
+constexpr const char* DESCRIPTIONS[] = {"随机选择合法走法",
+                                        "贪心策略，优先得子和推进",
+                                        "三步搜索，考虑后续骰点",
+                                        "手工评估，最多搜索 5 层 / 50 ms",
+                                        "V5 价值网络，限时搜索 50 ms",
+                                        ""};
+Rectangle levelRect(int i) { return {666.f + (i % 3) * 130, 293.f + (i / 3) * 59, 120, 49}; }
+Rectangle optionRect(int i) { return {666, 337.f + i * 48, 380, 44}; }
 
-enum class Page { Menu, ChooseSide, Opening, Game, Saves, SavedResult, Replay };
-
-// Hold the open page, the current game, and the pending board selection.
+enum class Page { Menu, Opening, Game, Saves, SavedResult, Replay };
 struct GuiState {
     Page page = Page::Menu;
     std::optional<LocalGame> game;
     std::optional<int> sourceSave;
     SaveScreen saves;
-    Page returnFromSaves = Page::Menu;
-    Page returnFromReplay = Page::Game;
-    std::size_t replayStep = 0;
+    Page returnFromSaves = Page::Menu, returnFromReplay = Page::Game;
+    Replay replay;
     int openingSide = RED;
     OpeningOrder opening = DEFAULT_OPENING;
+    ComputerSettings settings;
+    std::mt19937 setupRandom{std::random_device{}()};
     std::optional<Position> selected;
     std::optional<Move> hint;
-    std::mt19937::result_type initialSeed = std::random_device{}();
-    double computerTurnAt = 0.0;
+    std::optional<MoveAnalysis> analysis;
+    bool analyzing = false;
+    double computerAt = 0;
+    std::optional<ValueNetwork> network;
+    std::future<LocalGame> reply;
+    bool discardReply = false;
     bool quit = false;
 };
 
-// Build the arrangement preview with just the player's pieces.
-// Return the display board for the current opening order.
 Board openingBoard(const GuiState& gui) {
     Board board{};
     const auto& squares = getOpeningSquares(gui.openingSide);
-    for (std::size_t i = 0; i < squares.size(); ++i) {
-        const Position square = squares[i];
-        board[square.row][square.col] = gui.openingSide * gui.opening[i];
-    }
+    for (std::size_t i = 0; i < squares.size(); ++i)
+        board[squares[i].row][squares[i].col] = gui.openingSide * gui.opening[i];
     return board;
 }
 
-// Handle a click on the opening board.
-// Select a starting square or swap its piece with the next starting square clicked.
-void arrangePiece(GuiState& gui, Position clicked) {
-    const auto& squares = getOpeningSquares(gui.openingSide);
-    const auto clickedSquare = std::find_if(squares.begin(), squares.end(), [&](Position square) {
-        return sameSquare(square, clicked);
-    });
-    if (clickedSquare == squares.end()) {
-        return;
-    }
-    if (!gui.selected) {
-        gui.selected = clicked;
-        return;
-    }
-
-    // The selection was made from the same list of opening squares.
-    const auto selectedSquare = std::find_if(squares.begin(), squares.end(), [&](Position square) {
-        return sameSquare(square, *gui.selected);
-    });
-    std::swap(gui.opening[selectedSquare - squares.begin()],
-              gui.opening[clickedSquare - squares.begin()]);
+void resetTurn(GuiState& gui) {
+    gui.hint.reset();
     gui.selected.reset();
-}
-
-// List the moves that the player can currently choose in the game window.
-// Return an empty list before rolling, on the computer's turn, or after a win.
-std::vector<Move> playerMoves(const LocalGame& game) {
-    if (game.state.currentSide != game.state.playerSide || hasWon(game.state)) {
-        return {};
-    }
-    return getLegalMoves(game.state, game.die);
-}
-
-// Handle a click during a player turn.
-// Update the selection or apply a legal move and schedule the computer's reply.
-void chooseMove(GuiState& gui, Position clicked) {
-    LocalGame& game = *gui.game;
-    const auto moves = playerMoves(game);
-    if (gui.selected) {
-        if (sameSquare(*gui.selected, clicked)) {
-            gui.selected.reset();
-            return;
-        }
-
-        // A target takes priority over selecting another piece because friendly captures are legal.
-        const auto move = std::find_if(moves.begin(), moves.end(), [&](const Move& candidate) {
-            return sameSquare(candidate.from, *gui.selected) && sameSquare(candidate.to, clicked);
-        });
-        if (move != moves.end() && playPlayerMove(game, *move)) {
-            gui.selected.reset();
-            gui.hint.reset();
-            gui.computerTurnAt = GetTime() + COMPUTER_DELAY;
-            return;
-        }
-    }
-
-    if (std::any_of(moves.begin(), moves.end(), [&](const Move& move) {
-            return sameSquare(move.from, clicked);
-        })) {
-        gui.selected = clicked;
+    gui.analysis.reset();
+    gui.analyzing = false;
+    gui.computerAt = GetTime() + .45;
+    if (gui.reply.valid()) gui.discardReply = true;
+    const auto& g = *gui.game;
+    if (!hasWon(g.state) && g.die && g.state.currentSide == g.state.playerSide) {
+        const auto moves = getLegalMoves(g.state, g.die);
+        if (!moves.empty() && sameSquare(moves.front().from, moves.back().from))
+            gui.selected = moves.front().from;
     }
 }
 
-// Open the current game and schedule any pending computer reply.
-// Clear the board selection while keeping the game and its pending roll.
-void showGame(GuiState& gui) {
-    gui.page = Page::Game;
-    gui.selected.reset();
-    gui.computerTurnAt = GetTime() + COMPUTER_DELAY;
-}
-
-// Enter the save browser and remember the page to return to.
-// Read the list from save/ and preview the current game's source slot if available.
 void showSaves(GuiState& gui) {
     gui.returnFromSaves = gui.page;
     openSaveScreen(gui.saves, gui.sourceSave);
     gui.page = Page::Saves;
 }
 
-// Open the replay at the starting position and remember the calling page.
-void showReplay(GuiState& gui) {
-    gui.returnFromReplay = gui.page;
-    gui.replayStep = 0;
-    gui.page = Page::Replay;
-}
-
-// Get the game being replayed without taking ownership of its history.
-// Return the current game for a game-page replay, or the save preview otherwise.
-// Call only while the replay page is open.
 const LocalGame& replayedGame(const GuiState& gui) {
     return gui.returnFromReplay == Page::Game ? *gui.game : *gui.saves.preview;
 }
+void showReplay(GuiState& gui) {
+    gui.returnFromReplay = gui.page;
+    openReplay(gui.replay, replayedGame(gui));
+    gui.page = Page::Replay;
+}
 
-// Handle a click on the live game page and update the game or open another page.
-// Cache one search hint for the current roll.
-void clickGame(GuiState& gui, Vector2 mouse) {
-    LocalGame& game = *gui.game;
-    const bool finished = hasWon(game.state);
-    if (CheckCollisionPointRec(mouse, BACK_BUTTON)) {
+void clickOpening(GuiState& gui, Vector2 mouse) {
+    auto hit = [&](Rectangle rect) { return CheckCollisionPointRec(mouse, rect); };
+    auto& settings = gui.settings;
+    auto& opening = gui.opening;
+    if (hit(BACK)) {
         gui.page = Page::Menu;
-    } else if (CheckCollisionPointRec(mouse, SAVES_BUTTON)) {
-        showSaves(gui);
-    } else if (CheckCollisionPointRec(mouse, UNDO_BUTTON)) {
-        if (undoLocalMove(game)) {
+        return;
+    }
+    if (hit(PLAY_RED) || hit(PLAY_BLUE)) {
+        gui.openingSide = hit(PLAY_RED) ? RED : BLUE;
+        gui.selected.reset();
+    }
+    for (int i = 0; i < 6; ++i)
+        if (hit(levelRect(i)) && (gui.network || Level(i) != Level::Master)) settings.level = Level(i);
+    if (settings.level == Level::Custom) {
+        if (hit(MODEL) && gui.network) settings.neural = !settings.neural;
+        settings.depth = std::clamp(settings.depth + hit(DEPTH_UP) - hit(DEPTH_DOWN), 1, 12);
+        settings.milliseconds =
+            std::clamp(settings.milliseconds + 10 * (hit(TIME_UP) - hit(TIME_DOWN)), 10, 500);
+    }
+    if (hit(SHUFFLE)) {
+        std::shuffle(opening.begin(), opening.end(), gui.setupRandom);
+        gui.selected.reset();
+    }
+    if (auto square = squareAt(GAME_BOARD, mouse)) {
+        const auto& squares = getOpeningSquares(gui.openingSide);
+        auto position = [&](Position p) {
+            return std::find_if(squares.begin(), squares.end(),
+                                [&](Position q) { return sameSquare(p, q); }) -
+                   squares.begin();
+        };
+        auto index = position(*square);
+        if (index == int(squares.size())) return;
+        if (gui.selected) {
+            std::swap(opening[index], opening[position(*gui.selected)]);
             gui.selected.reset();
-            gui.hint.reset();
-        }
-    } else if (finished && CheckCollisionPointRec(mouse, ACTION_BUTTON)) {
-        showReplay(gui);
-    } else if (!finished && game.state.currentSide == game.state.playerSide) {
-        if (CheckCollisionPointRec(mouse, ACTION_BUTTON) && game.die == 0) {
-            rollLocalDie(game);
-        } else if (CheckCollisionPointRec(mouse, HINT_BUTTON) && !gui.hint) {
-            const auto moves = playerMoves(game);
-            if (!moves.empty()) {
-                gui.hint = chooseLocalMove(game.state, moves);
-            }
-        } else if (auto square = squareAt(GAME_BOARD, mouse)) {
-            chooseMove(gui, *square);
-        }
+        } else
+            gui.selected = square;
+    }
+    if (hit(START)) {
+        gui.game = createLocalGame(gui.openingSide, opening, std::mt19937{gui.setupRandom()});
+        gui.game->computer = settings;
+        gui.sourceSave.reset();
+        resetTurn(gui);
+        gui.page = Page::Game;
     }
 }
 
-// Handle a click on the current page.
-// Update the opening, active game, save browser, or replay as appropriate.
+void selectMove(GuiState& gui, Position square) {
+    auto& game = *gui.game;
+    const auto moves = getLegalMoves(game.state, game.die);
+    // A legal destination can itself be a candidate piece.
+    for (const auto& move : moves)
+        if (gui.selected && sameSquare(move.from, *gui.selected) && sameSquare(move.to, square) &&
+            playPlayerMove(game, move)) {
+            resetTurn(gui);
+            return;
+        }
+    gui.hint.reset();
+    if (gui.selected && sameSquare(*gui.selected, square))
+        gui.selected.reset();
+    else
+        for (auto m : moves)
+            if (sameSquare(m.from, square)) gui.selected = square;
+}
+
+bool canUndo(const LocalGame& g) {
+    return std::any_of(g.history.begin(), g.history.end(),
+                       [](const TurnRecord& t) { return t.randomEngine.has_value(); });
+}
+
+void clickGame(GuiState& gui, Vector2 mouse) {
+    auto& g = *gui.game;
+    auto hit = [&](Rectangle rect) { return CheckCollisionPointRec(mouse, rect); };
+    if (hit(BACK)) {
+        gui.page = Page::Menu;
+        return;
+    }
+    if (hit(SAVES)) {
+        showSaves(gui);
+        return;
+    }
+    if (hit(REPLAY) || (hasWon(g.state) && hit(ROLL))) {
+        showReplay(gui);
+        return;
+    }
+    if (hit(UNDO) && !gui.analyzing) {
+        if (undoLocalMove(g)) resetTurn(gui);
+        return;
+    }
+    if (hasWon(g.state) || g.state.currentSide != g.state.playerSide) return;
+    if (!g.die) {
+        if (hit(ROLL)) {
+            rollLocalDie(g);
+            resetTurn(gui);
+        }
+        return;
+    }
+    if (hit(GAME_TAB)) {
+        gui.analyzing = false;
+        return;
+    }
+    if (hit(ANALYSIS_TAB) || (hit(HINT) && !gui.analyzing)) {
+        if (!gui.analysis) gui.analysis = analyzeMoves(g.state, g.die);
+        gui.analyzing = hit(ANALYSIS_TAB);
+        gui.hint = gui.analysis->ranked.front().result.move;
+        gui.selected = gui.hint->from;
+        return;
+    }
+    if (gui.analyzing) {
+        const auto& rows = gui.analysis->ranked;
+        for (int i = 0; i < int(rows.size()); ++i)
+            if (hit(optionRect(i))) {
+                gui.hint = rows[i].result.move;
+                gui.selected = gui.hint->from;
+            }
+    }
+    if (auto square = squareAt(GAME_BOARD, mouse)) selectMove(gui, *square);
+}
+
 void handleClick(GuiState& gui, Vector2 mouse) {
+    auto hit = [&](Rectangle rect) { return CheckCollisionPointRec(mouse, rect); };
     switch (gui.page) {
     case Page::Menu:
-        if (CheckCollisionPointRec(mouse, FIRST_BUTTON)) {
-            gui.page = Page::ChooseSide;
-        } else if (gui.game && CheckCollisionPointRec(mouse, SECOND_BUTTON)) {
-            showGame(gui);
-        } else if (CheckCollisionPointRec(mouse, THIRD_BUTTON)) {
-            showSaves(gui);
-        } else if (CheckCollisionPointRec(mouse, EXIT_BUTTON)) {
-            gui.quit = true;
-        }
-        break;
-    case Page::ChooseSide:
-        if (CheckCollisionPointRec(mouse, THIRD_BUTTON)) {
-            gui.page = Page::Menu;
-        } else if (CheckCollisionPointRec(mouse, FIRST_BUTTON) ||
-                   CheckCollisionPointRec(mouse, SECOND_BUTTON)) {
-            gui.openingSide = CheckCollisionPointRec(mouse, FIRST_BUTTON) ? RED : BLUE;
-            gui.opening = DEFAULT_OPENING;
-            gui.selected.reset();
+        if (hit(NEW_GAME)) {
             gui.page = Page::Opening;
-        }
+            gui.selected.reset();
+            gui.opening = DEFAULT_OPENING;
+        } else if (hit(CONTINUE_GAME) && gui.game) {
+            gui.page = Page::Game;
+            resetTurn(gui);
+        } else if (hit(SAVE_FILES))
+            showSaves(gui);
+        else if (hit(EXIT_GAME))
+            gui.quit = true;
         break;
     case Page::Opening:
-        if (CheckCollisionPointRec(mouse, BACK_BUTTON)) {
-            gui.page = Page::ChooseSide;
-        } else if (CheckCollisionPointRec(mouse, ACTION_BUTTON)) {
-            const auto engine = gui.game ? gui.game->randomEngine : std::mt19937{gui.initialSeed};
-            gui.game = createLocalGame(gui.openingSide, gui.opening, engine);
-            gui.sourceSave.reset();
-            gui.hint.reset();
-            showGame(gui);
-        } else if (auto square = squareAt(GAME_BOARD, mouse)) {
-            arrangePiece(gui, *square);
-        }
+        clickOpening(gui, mouse);
         break;
     case Page::Game:
         clickGame(gui, mouse);
@@ -234,8 +236,8 @@ void handleClick(GuiState& gui, Vector2 mouse) {
             gui.page = gui.returnFromSaves;
             break;
         case SaveScreenResult::Loaded:
-            gui.hint.reset();
-            showGame(gui);
+            resetTurn(gui);
+            gui.page = Page::Game;
             break;
         case SaveScreenResult::ViewResult:
             gui.page = Page::SavedResult;
@@ -248,143 +250,287 @@ void handleClick(GuiState& gui, Vector2 mouse) {
         }
         break;
     case Page::SavedResult:
-        if (CheckCollisionPointRec(mouse, BACK_BUTTON)) {
+        if (hit(BACK))
             gui.page = Page::Saves;
-        } else if (CheckCollisionPointRec(mouse, ACTION_BUTTON)) {
+        else if (hit(ROLL) || hit(REPLAY))
             showReplay(gui);
-        }
         break;
     case Page::Replay:
-        if (clickReplay(replayedGame(gui), gui.replayStep, mouse)) {
-            gui.page = gui.returnFromReplay;
-        }
         break;
     }
 }
 
-// Draw the game board, turn status, dice, and available actions to the window.
-// The local game retains the winning side in currentSide at game over.
-// A saved result offers Replay and Back and leaves the current game in memory.
-void drawGame(const LocalGame& game, const std::optional<Position>& selected,
-              const std::optional<Move>& hint, bool viewingSavedResult = false) {
-    const bool finished = hasWon(game.state);
-    const bool playerTurn = game.state.currentSide == game.state.playerSide;
-    const bool red = game.state.currentSide == RED;
-    const char* side = red ? "Red" : "Blue";
-
-    const auto moves = playerMoves(game);
-    drawBoard(GAME_BOARD, game.state.board, selected, moves, hint);
-    if (finished) {
-        DrawText(TextFormat("%s wins", side), PANEL_LEFT, BOARD_TOP, 24, red ? RED_PIECE : BLUE_PIECE);
-        DrawText(playerTurn ? "You win" : "Computer wins", PANEL_LEFT, BOARD_TOP + 38, 19, INK);
-        drawButton(ACTION_BUTTON, "Replay");
-    } else {
-        DrawText(TextFormat("%s to move", side), PANEL_LEFT, BOARD_TOP, 24, red ? RED_PIECE : BLUE_PIECE);
-        if (!playerTurn) {
-            DrawText("Computer is playing", PANEL_LEFT, BOARD_TOP + 38, 18, MUTED);
-        } else if (game.die == 0) {
-            DrawText("Your turn", PANEL_LEFT, BOARD_TOP + 38, 19, INK);
-        } else {
-            DrawText(selected ? "Choose a target" : "Choose a piece", PANEL_LEFT, BOARD_TOP + 38, 19, INK);
+// The worker only sees a snapshot. A load, undo or new game invalidates its result.
+void advanceComputer(GuiState& gui) {
+    auto& game = *gui.game;
+    if (gui.reply.valid()) {
+        if (gui.reply.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto played = gui.reply.get();
+            if (!gui.discardReply) {
+                game = std::move(played);
+                resetTurn(gui);
+            }
         }
-
-        if (game.die != 0) {
-            DrawText(TextFormat("Roll %d", game.die), PANEL_LEFT, BOARD_TOP + 84, 27, INK);
-        } else if (!game.history.empty()) {
-            const TurnRecord& last = game.history.back();
-            DrawText(TextFormat("%s rolled %d", last.before.currentSide == RED ? "Red" : "Blue", last.die),
-                     PANEL_LEFT, BOARD_TOP + 84, 20, MUTED);
-        }
-        if (hint) {
-            DrawText(TextFormat("Hint (%d, %d) -> (%d, %d)", hint->from.col + 1, hint->from.row + 1,
-                                hint->to.col + 1, hint->to.row + 1), PANEL_LEFT, BOARD_TOP + 126, 17, INK);
-        }
-        drawButton(ACTION_BUTTON, "Roll dice", playerTurn && game.die == 0);
-        drawButton(HINT_BUTTON, "Hint", !moves.empty());
+        return;
     }
-    if (!viewingSavedResult) {
-        const bool canUndo = std::any_of(game.history.begin(), game.history.end(), [](const TurnRecord& turn) {
-            return turn.randomEngine.has_value();
-        });
-        drawButton(UNDO_BUTTON, "Undo", canUndo);
-        drawButton(SAVES_BUTTON, "Save game");
-    }
-    drawButton(BACK_BUTTON, viewingSavedResult ? "Back" : "Main menu");
+    if (game.state.currentSide == game.state.playerSide || hasWon(game.state)) return;
+    if (!game.die) rollLocalDie(game);
+    if (GetTime() < gui.computerAt) return;
+    gui.discardReply = false;
+    const auto* network = gui.network ? &*gui.network : nullptr;
+    gui.reply = std::async(std::launch::async, [snapshot = game, network]() mutable {
+        const auto move = computerReply(snapshot, network);
+        playComputerMove(snapshot, move);
+        return std::move(snapshot);
+    });
 }
 
-// Draw the active page to the raylib window.
+void drawMenu(const GuiState& gui) {
+    header("爱因斯坦棋");
+    const Board sample = {
+        {{3, 0, 0, 0, 0}, {0, 0, 0, 2, 0}, {6, 1, 0, 4, -2}, {0, -3, -1, -4, -6}, {0, 0, 0, 0, 0}}};
+    drawBoard(GAME_BOARD, gui.game ? gui.game->state.board : sample);
+    drawCenteredText(gui.game ? "当前棋局" : "红方前往右下角   /   蓝方前往左上角", 336, 708, 21, MUTED);
+    label("爱因斯坦棋", PANEL, 155, 53);
+    label("5 × 5 棋盘  /  六面骰  /  红方先行", PANEL, 225, 20, MUTED);
+    drawButton(NEW_GAME, "新对局");
+    drawButton(CONTINUE_GAME, gui.game && hasWon(gui.game->state) ? "查看终局" : "继续对局",
+               gui.game.has_value(), TINT);
+    drawButton(SAVE_FILES, "存档与复盘", true, SOFT);
+    drawButton(EXIT_GAME, "退出", true, SOFT);
+}
+
+void drawOpening(const GuiState& gui) {
+    header("新对局  /  布阵");
+    drawButton(BACK, "返回", true, SOFT);
+    drawBoard(GAME_BOARD, openingBoard(gui), gui.selected);
+    label("依次点击两枚棋子交换位置", 76, 698, 21, MUTED);
+    drawButton(SHUFFLE, "随机布阵", true, TINT);
+    label("选择阵营", PANEL, 118, 26);
+    drawButton(PLAY_RED, "红方先手", true, gui.openingSide == RED ? RED_PIECE : SOFT);
+    drawButton(PLAY_BLUE, "蓝方后手", true, gui.openingSide == BLUE ? BLUE_PIECE : SOFT);
+    label("电脑难度", PANEL, 245, 26);
+    const auto& cfg = gui.settings;
+    for (int i = 0; i < 6; ++i)
+        drawButton(levelRect(i), LEVEL_NAMES[i], i != int(Level::Master) || bool(gui.network),
+                   i == int(cfg.level) ? GREEN : SOFT);
+    if (cfg.level == Level::Custom) {
+        drawButton(MODEL, cfg.neural ? "评估模型   V5 价值网络" : "评估模型   手工评估", bool(gui.network),
+                   TINT);
+        label("最大搜索深度", PANEL, 499, 21);
+        label("时间上限 (ms)", PANEL, 552, 21);
+        drawButton(DEPTH_DOWN, "-", cfg.depth > 1, SOFT);
+        drawButton(DEPTH_UP, "+", cfg.depth < 12, SOFT);
+        drawButton(TIME_DOWN, "-", cfg.milliseconds > 10, SOFT);
+        drawButton(TIME_UP, "+", cfg.milliseconds < 500, SOFT);
+        drawCenteredText(TextFormat("%d", cfg.depth), 961, 510, 21, INK);
+        drawCenteredText(TextFormat("%d", cfg.milliseconds), 961, 563, 21, INK);
+    } else
+        label(DESCRIPTIONS[int(cfg.level)], PANEL, 442, 22, MUTED);
+    if (!gui.network) label("未找到 V5 权重，仅使用手工评估", PANEL, 594, 19, GOLD);
+    drawButton(START, "开始对局");
+}
+
+void drawPieces(const GameState& state, int side, int y) {
+    label(side == state.playerSide ? "你" : "电脑", PANEL, y - 12, 22);
+    for (int n = 1; n <= 6; ++n) {
+        int x = PANEL + 57 + n * 49;
+        if (state.piecePositions.count(side * n))
+            disc(x, y, 17, side * n);
+        else {
+            DrawCircleLines(x, y, 16, MUTED);
+            drawCenteredText(TextFormat("%d", n), x, y, 20, MUTED, true);
+            DrawLine(x - 12, y + 11, x + 12, y - 11, MUTED);
+        }
+    }
+}
+
+void drawAnalysis(const GuiState& gui, const GameState& state) {
+    const auto& a = *gui.analysis;
+    label(TextFormat("搜索 3 层   %.2f ms   /   %s评分", a.milliseconds, sideName(state.currentSide)), PANEL,
+          298, 20, MUTED);
+    for (int i = 0; i < int(a.ranked.size()); ++i) {
+        const auto& candidate = a.ranked[i];
+        const auto& result = candidate.result;
+        const auto m = result.move;
+        const auto rect = optionRect(i);
+        bool active = gui.hint && sameSquare(gui.hint->from, m.from) && sameSquare(gui.hint->to, m.to);
+        box(rect, active ? TINT : CheckCollisionPointRec(uiMouse(), rect) ? SOFT : BACKGROUND);
+        int y = int(rect.y) + 22;
+        disc(PANEL + 24, y, 14, state.board[m.from.row][m.from.col]);
+        label(TextFormat("> (%d,%d)", m.to.col + 1, m.to.row + 1), PANEL + 50, y - 10, 21);
+        if (result.winsImmediately)
+            label("立即获胜", PANEL + 161, y - 10, 19, GREEN);
+        else if (candidate.losingRolls)
+            label(TextFormat("危险 %d/6", candidate.losingRolls), PANEL + 161, y - 10, 19, GOLD);
+        label(TextFormat("%+.2f", result.score), PANEL + 285, y - 11, 21, INK);
+    }
+    label("点击行预览，在棋盘上落子", PANEL, 645, 20, GREEN);
+    label("危险表示对手下一手可获胜的骰点占比", PANEL, 682, 19, MUTED);
+}
+
+void drawGame(const GuiState& gui, bool saved = false) {
+    const auto& game = saved ? *gui.saves.preview : *gui.game;
+    const auto& state = game.state;
+    const bool finished = hasWon(state), player = state.currentSide == state.playerSide;
+    const bool ready = player && game.die && !finished;
+    const auto moves = ready ? getLegalMoves(state, game.die) : std::vector<Move>{};
+    const auto last = game.history.empty() ? std::optional<Move>{} : game.history.back().move;
+    header(
+        TextFormat("%s  /  第 %d 手", saved ? "存档终局" : "人机对弈", int(game.history.size()) + !finished));
+    drawButton(REPLAY, "复盘", true, SOFT);
+    if (!saved) drawButton(SAVES, "存档", true, SOFT);
+    drawButton(BACK, saved ? "返回" : "主菜单", true, SOFT);
+    drawBoard(GAME_BOARD, state.board, ready ? gui.selected : std::nullopt, moves,
+              ready ? gui.hint : std::nullopt, last);
+    if (!finished)
+        boardLegend();
+    else
+        drawCenteredText("对局结束", 336, 708, 23, GREEN);
+    const bool missing = usesNetwork(game.computer) && !gui.network;
+    if (missing)
+        label("V5 缺失，改用手工评估", PANEL, 120, 20, GOLD);
+    else
+        label(TextFormat("你执%s  /  电脑 · %s", sideName(state.playerSide),
+                         LEVEL_NAMES[int(game.computer.level)]),
+              PANEL, 120, 20, MUTED);
+    if (finished) {
+        label(TextFormat("%s获胜", sideName(state.currentSide)), PANEL, 174, 43,
+              state.currentSide == RED ? RED_PIECE : BLUE_PIECE);
+        label(player ? "你赢了" : "电脑获胜", PANEL, 240, 24, MUTED);
+        drawPieces(state, state.playerSide, 360);
+        drawPieces(state, -state.playerSide, 425);
+        drawButton(ROLL, "查看复盘与分析");
+        if (!saved) drawButton(UNDO, "悔棋", canUndo(game), TINT);
+        return;
+    }
+    label(player ? "轮到你了" : "电脑思考中", PANEL, 156, 40);
+    dice(1000, 165, game.die);
+    const Rectangle active = gui.analyzing ? ANALYSIS_TAB : GAME_TAB;
+    DrawRectangle(PANEL, 278, PANEL_WIDTH, 2, EDGE);
+    DrawRectangle(int(active.x), 276, int(active.width), 4, GREEN);
+    drawCenteredText("对弈", 717, 251, 23, gui.analyzing ? MUTED : GREEN);
+    drawCenteredText("走法分析", 857, 251, 23, gui.analyzing ? GREEN : ready ? MUTED : GRAY);
+    if (gui.analyzing) {
+        drawAnalysis(gui, state);
+        return;
+    }
+    if (ready) {
+        const auto first = moves.front().from, lastFrom = moves.back().from;
+        int a = std::abs(state.board[first.row][first.col]),
+            b = std::abs(state.board[lastFrom.row][lastFrom.col]);
+        if (a != b)
+            label(TextFormat("掷出 %d 点，可走 %d 或 %d 号", game.die, a, b), PANEL, 307, 25);
+        else
+            label(TextFormat("掷出 %d 点，可走 %d 号", game.die, a), PANEL, 307, 25);
+        if (gui.hint)
+            label(TextFormat("建议 %d 号走到 (%d,%d)",
+                             std::abs(state.board[gui.hint->from.row][gui.hint->from.col]),
+                             gui.hint->to.col + 1, gui.hint->to.row + 1),
+                  PANEL, 351, 21, GOLD);
+        else if (gui.selected)
+            label(TextFormat("已选 %d 号，点击目标格走棋",
+                             std::abs(state.board[gui.selected->row][gui.selected->col])),
+                  PANEL, 351, 21, MUTED);
+        else
+            label("请选择一枚可走的棋子", PANEL, 351, 21, MUTED);
+    } else {
+        label(player ? "掷骰决定可走的棋子" : TextFormat("电脑掷出 %d 点", game.die), PANEL, 307, 25);
+        if (last) {
+            const auto& turn = game.history.back();
+            label(TextFormat("上手 %s掷 %d   (%d,%d) > (%d,%d)", sideName(turn.before.currentSide), turn.die,
+                             last->from.col + 1, last->from.row + 1, last->to.col + 1, last->to.row + 1),
+                  PANEL, 351, 20, MUTED);
+        }
+    }
+    drawPieces(state, state.playerSide, 422);
+    DrawRectangle(PANEL, 453, PANEL_WIDTH, 2, EDGE);
+    drawPieces(state, -state.playerSide, 485);
+    if (!game.die && player)
+        drawButton(ROLL, "掷骰子   [ Space ]");
+    else if (ready && !state.piecePositions.count(state.playerSide * game.die))
+        label("同号棋子已出局，改走最近的存活编号", PANEL, 551, 19, MUTED);
+    drawButton(HINT, "提示   H", ready, ready ? GREEN : SOFT);
+    drawButton(UNDO, "悔棋", canUndo(game), TINT);
+}
+
 void drawPage(const GuiState& gui) {
     switch (gui.page) {
     case Page::Menu:
-        drawCenteredText("Einstein Chess", WINDOW_WIDTH / 2, 110, 44, INK);
-        drawButton(FIRST_BUTTON, "New game");
-        drawButton(SECOND_BUTTON, gui.game && hasWon(gui.game->state) ? "View result" : "Continue",
-                   gui.game.has_value());
-        drawButton(THIRD_BUTTON, "Save files");
-        drawButton(EXIT_BUTTON, "Exit");
-        break;
-    case Page::ChooseSide:
-        drawCenteredText("Choose your side", WINDOW_WIDTH / 2, 110, 34, INK);
-        drawButton(FIRST_BUTTON, "Play red", true, RED_PIECE);
-        drawButton(SECOND_BUTTON, "Play blue", true, BLUE_PIECE);
-        drawButton(THIRD_BUTTON, "Back");
+        drawMenu(gui);
         break;
     case Page::Opening:
-        DrawText("Arrange your pieces", BOARD_LEFT, 32, 32, INK);
-        drawBoard(GAME_BOARD, openingBoard(gui), gui.selected);
-        DrawText(gui.openingSide == RED ? "You play red" : "You play blue", PANEL_LEFT, BOARD_TOP, 23,
-                 gui.openingSide == RED ? RED_PIECE : BLUE_PIECE);
-        DrawText("Click two pieces\nto swap them", PANEL_LEFT, BOARD_TOP + 42, 19, MUTED);
-        drawButton(ACTION_BUTTON, "Start game");
-        drawButton(BACK_BUTTON, "Back");
+        drawOpening(gui);
         break;
     case Page::Game:
-        DrawText("Einstein Chess", BOARD_LEFT, 32, 32, INK);
-        drawGame(*gui.game, gui.selected, gui.hint);
+        drawGame(gui);
         break;
     case Page::Saves:
         drawSaveScreen(gui.saves, gui.game.has_value(), gui.sourceSave);
         break;
     case Page::SavedResult:
-        DrawText(TextFormat("Save %d", *gui.saves.number), BOARD_LEFT, 32, 32, INK);
-        drawGame(*gui.saves.preview, std::nullopt, std::nullopt, true);
+        drawGame(gui, true);
         break;
     case Page::Replay:
-        drawReplay(replayedGame(gui), gui.replayStep, GAME_BOARD);
+        drawReplay(gui.replay, replayedGame(gui));
         break;
     }
 }
 
+void update(GuiState& gui) {
+    const bool click = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    const auto mouse = uiMouse();
+    if (gui.page == Page::Replay) {
+        if (updateReplay(gui.replay, replayedGame(gui), mouse, click)) gui.page = gui.returnFromReplay;
+        return;
+    }
+    if (click)
+        handleClick(gui, mouse);
+    else if (IsKeyPressed(KEY_ESCAPE)) {
+        if (gui.page == Page::Saves) {
+            if (gui.saves.confirmation)
+                gui.saves.confirmation.reset();
+            else
+                gui.page = gui.returnFromSaves;
+        } else if (gui.page == Page::SavedResult)
+            gui.page = Page::Saves;
+        else if (gui.page == Page::Game && gui.analyzing)
+            gui.analyzing = false;
+        else if (gui.page == Page::Menu)
+            gui.quit = true;
+        else
+            gui.page = Page::Menu;
+    } else if (gui.page == Page::Game) {
+        if (IsKeyPressed(KEY_SPACE) && !hasWon(gui.game->state)) clickGame(gui, {ROLL.x, ROLL.y});
+        if (IsKeyPressed(KEY_H) && !gui.analyzing) clickGame(gui, {HINT.x, HINT.y});
+        if (IsKeyPressed(KEY_Z) && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)))
+            if (undoLocalMove(*gui.game)) resetTurn(gui);
+    }
+    if (gui.page == Page::Game) advanceComputer(gui);
+}
 } // namespace
 
-// Run the local human-versus-computer game in a raylib window.
-// Read mouse clicks and draw the current page until the player exits.
-// Return 0 on normal exit or 1 if raylib could not open a window.
 int main() {
-    InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Einstein Chess");
-    if (!IsWindowReady()) {
-        return 1;
-    }
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+    InitWindow(WIDTH, HEIGHT, "Einstein Chess");
+    if (!IsWindowReady()) return 1;
+    SetWindowMinSize(770, 532);
+    SetExitKey(KEY_NULL);
     SetTargetFPS(60);
-
+    initFonts();
     GuiState gui;
-
+    std::ifstream weights(std::filesystem::path(GetApplicationDirectory()) / "value-distilled-v5.txt");
+    if (weights) gui.network = readValueNetwork(weights);
     while (!gui.quit && !WindowShouldClose()) {
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            handleClick(gui, GetMousePosition());
-        }
-        // Let the player's move appear before replying, without blocking input.
-        if (gui.page == Page::Game && gui.game->state.currentSide != gui.game->state.playerSide &&
-            !hasWon(gui.game->state) && GetTime() >= gui.computerTurnAt) {
-            playComputerTurn(*gui.game);
-        }
-
+        update(gui);
         BeginDrawing();
         ClearBackground(BACKGROUND);
+        BeginMode2D(uiCamera());
         drawPage(gui);
+        EndMode2D();
         EndDrawing();
     }
-
+    freeFonts();
     CloseWindow();
     return 0;
 }

@@ -1,0 +1,84 @@
+* { box-sizing:border-box }
+:root {
+  color-scheme:dark;
+  --gold:#e1bf81;
+  --serif:"STSong","Songti SC","SimSun",serif;
+  --stage:69%;
+  --dial:min(27vh,19vw);
+}
+body { margin:0; background:#0a141b; color:#e7e3d7; font:15px "Microsoft YaHei",sans-serif; user-select:none; overflow:hidden }
+.symbols { position:absolute; width:0; height:0 }
+#scene,main { position:fixed; inset:0; width:100%; height:100%; touch-action:none }
+#scene { cursor:grab }
+#scene:active { cursor:grabbing }
+main,header,footer { pointer-events:none }
+button,section { pointer-events:auto }
+button,nav,.actions,footer,footer>span,.brand,h1,.round { display:flex; align-items:center; justify-content:center }
+button { color:inherit; font:inherit; background:none; border:0; gap:9px; padding:10px; cursor:pointer; transition:color .2s,filter .2s }
+button:disabled { opacity:.35; cursor:default }
+button:hover:enabled { color:#ffe1a3; filter:brightness(1.14) }
+svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round }
+header { position:fixed; inset:4.4vh 4.2vw auto; display:flex; justify-content:space-between; align-items:center }
+.brand { gap:16px; font:600 clamp(23px,2vw,36px)/1.25 var(--serif); letter-spacing:.14em; color:#fff1d6; text-shadow:0 2px 6px #0006 }
+.brand svg { width:1.65em; height:1.9em; color:var(--gold); stroke-width:1.45 }
+small { display:block; font:normal .39em Georgia,serif; letter-spacing:.32em; margin-top:5px; color:var(--gold) }
+nav,.actions,footer { color:#c9c9c4; gap:20px; letter-spacing:1px }
+nav svg,.actions svg,footer svg { color:var(--gold) }
+.mode,footer>span,.actions button:first-child { position:relative; padding-right:28px }
+.mode:after,footer>span:after,.actions button:first-child:after { content:""; position:absolute; right:0; height:16px; top:50%; transform:translateY(-50%); width:1px; background:#d2bc8b4d }
+main { display:grid; grid-template-columns:var(--stage) 1fr; align-items:center }
+#board { height:74%; margin:2vh 1% 0 4% }
+section { width:min(80%,32vh,310px); justify-self:center; text-align:center; margin:4vh 17% 0 0 }
+.round { font-size:14px; color:var(--gold); letter-spacing:.2em; gap:18px }
+.round:before,.round:after { content:""; height:1px; flex:1; background:linear-gradient(90deg,transparent,#cba66d) }
+.round:after { transform:rotate(180deg) }
+h1 { gap:.5em; font:600 clamp(25px,4vh,46px) var(--serif); letter-spacing:.12em; margin:.52em 0 0; color:#fff2da }
+h1 i { width:.52em; height:.52em; transform:rotate(45deg); border:1px solid #ffc098; background:conic-gradient(#ff7978,#b80015,#ff4343,#830016,#ff7978); box-shadow:0 0 18px #f0133277,inset 0 0 3px #fff }
+.blue i { filter:hue-rotate(212deg) }
+.dial { width:var(--dial); aspect-ratio:1; margin:2.7vh auto 3.4vh; position:relative; display:grid; place-items:center; background:radial-gradient(closest-side,#ddaf5c20,transparent) }
+.dial>svg { position:absolute; width:100%; height:100%; stroke-width:.7; color:#d8b476; stroke-opacity:.66 }
+.cubeSpace { perspective:650px; font-size:calc(var(--dial)*.334); width:1em; height:1em; filter:drop-shadow(.04em .15em .11em #0009) }
+#cube { width:100%; height:100%; transform-style:preserve-3d; transform:rotateX(-24deg) rotateY(-32deg) rotateZ(8deg) }
+.face { position:absolute; inset:0; border-radius:13%; padding:14%; display:grid; grid-template:repeat(3,1fr)/repeat(3,1fr); place-items:center; background:linear-gradient(135deg,#fffcef,#f1e7d1 56%,#c7ac80); box-shadow:inset 1px 1px 3px #fff9,inset -1px -2px 3px #ad8b6088; backface-visibility:hidden }
+.face b { display:block; width:77%; aspect-ratio:1; border-radius:50%; background:#322821; box-shadow:inset 1px 2px 3px #000c,0 1px 1px #fff }
+.face b:only-child { background:#ab2022; width:120% }
+#roll { width:94%; margin:auto; border-radius:8px; height:clamp(46px,6.8vh,72px); background:linear-gradient(110deg,#d2a762,#f8dfa6 48%,#dbb370); outline:1px solid #78541e77; outline-offset:-5px; border:1px solid #ffdc9a; box-shadow:0 6px 24px #0004,inset 0 1px 1px #fff8; color:#302312; font-size:clamp(16px,2.1vh,22px); font-weight:600; letter-spacing:.13em; gap:12px }
+#roll svg { width:1.35em; height:1.35em }
+#roll:disabled { display:none }
+#message { font-size:14px; color:#b8bec0; margin:1.9vh -12% 0; min-height:22px }
+#roll:disabled+#message { margin-top:0; height:calc(clamp(46px,6.8vh,72px) + 1.9vh + 22px); color:#f6d99e; font-size:18px; line-height:1.8; white-space:pre-line; display:grid; place-items:center }
+.actions { margin:2.7vh 0 0; gap:18px }
+footer { position:fixed; width:var(--stage); bottom:3.6vh; left:1%; font-size:14px; gap:12px }
+footer>span { gap:10px; color:#a3aeb1; padding-right:22px }
+footer svg { width:18px }
+dialog { background:#13242b; padding:24px 36px; border:1px solid #cfb27d77; border-radius:14px; max-width:min(460px,94vw); line-height:1.75; color:#ddd }
+dialog form { float:right; font-size:24px }
+dialog h2 { font-family:var(--serif); color:#ffe4b5 }
+dialog::backdrop { background:#01060a99; backdrop-filter:blur(5px) }
+@media(max-aspect-ratio:11/10) {
+  :root { --stage:100%; --dial:min(22vh,32vw) }
+  main { grid-template-columns:1fr; grid-template-rows:12% 55% 25% }
+  #board { grid-row:2; height:100%; margin:0 4% }
+  section { grid-row:3; display:grid; grid-template-columns:40% 60%; width:min(92vw,560px); margin:0 }
+  .dial { grid-column:1; grid-row:1/5; margin:auto }
+  h1 { font-size:23px; margin:8px 0 10px }
+  #roll { height:44px }
+  #message,.actions { margin:0; font-size:13px }
+  #roll:enabled+#message,.mode,footer>span { display:none }
+  #roll:disabled+#message { height:44px; font-size:15px; line-height:1.4 }
+  footer { bottom:1%; left:0 }
+  header { top:3vh }
+  nav { gap:4px }
+  .brand { font-size:19px; gap:7px }
+}
+@media(max-height:600px) and (min-aspect-ratio:11/10) {
+  :root { --dial:23vh }
+  section { width:90%; margin-top:12vh }
+  .actions,.dial,#message { margin-top:1vh }
+  .dial { margin-bottom:1vh }
+  footer { bottom:0 }
+  .brand { font-size:17px }
+  .actions { gap:0 }
+  #roll:enabled+#message { display:none }
+}
+.core { position:absolute; inset:2%; background:#ddc9a9; border-radius:9% }

@@ -21,7 +21,8 @@ if (($toolCount + [int][bool]$Gui) -gt 1) {
 $program = 'Einstein-chess'
 if ($Gui) {
     $sources = @('gui_main.cpp', 'gui_board.cpp', 'gui_saves.cpp', 'gui_replay.cpp',
-                 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp')
+                 'gui_analysis.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp',
+                 'network.cpp', 'value.cpp', 'value-search.cpp')
     $buildDir = Join-Path $buildDir 'gui'
 } elseif ($Match) {
     $program = 'Einstein-match'
@@ -100,7 +101,7 @@ if ($Gui) {
         }
     }
 
-    $compilerArgs += @('-mwindows', '-isystem', (Join-Path $raylibRoot 'include'))
+    $compilerArgs += @('-mwindows', '-O2', '-I', $buildDir, '-isystem', (Join-Path $raylibRoot 'include'))
     $compilerArgs += $sources
     # MSYS2's raylib archive calls GLFW through its DLL import library.
     $compilerArgs += @($raylibLibrary, $glfwLibrary, '-lopengl32', '-lgdi32', '-lwinmm')
@@ -123,6 +124,16 @@ foreach ($dir in ($env:PATH -split ';')) {
 
 # 3. Create the output directory before linking.
 New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+if ($Gui) {
+    # Bake only the UI characters into the font atlas, including punctuation.
+    $points = [System.Collections.Generic.SortedSet[int]]::new()
+    foreach ($file in $sources) {
+        foreach ($ch in [IO.File]::ReadAllText($file).ToCharArray()) {
+            if ([int]$ch -gt 126) { [void]$points.Add([int]$ch) }
+        }
+    }
+    Set-Content -LiteralPath (Join-Path $buildDir 'gui_glyphs.inc') -Value ($points -join ',') -Encoding ASCII
+}
 
 # 4. Windows locks a running executable. Stop only the build being replaced.
 $running = Get-Process -Name $program -ErrorAction SilentlyContinue |
@@ -157,6 +168,7 @@ if ($code -ne 0) {
 
 if ($Gui) {
     Copy-Item -LiteralPath $glfwDll -Destination $buildDir -Force
+    Copy-Item -LiteralPath (Join-Path $root 'models/value-distilled-v5.txt') -Destination $buildDir -Force
 }
 Move-Item -Path $temp -Destination $exe -Force
 Write-Host "Built $exe" -ForegroundColor Green

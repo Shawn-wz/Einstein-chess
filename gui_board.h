@@ -1,47 +1,44 @@
 #pragma once
 
 #include <raylib.h>
-
-// Use the game engine's side IDs in place of raylib's color macros.
 #undef RED
 #undef BLUE
+#undef GREEN
+#undef GOLD
 #include "game.h"
 
 #include <optional>
 #include <vector>
 
-inline constexpr Color BACKGROUND{244, 240, 231, 255};
-inline constexpr Color INK{33, 41, 50, 255};
-inline constexpr Color MUTED{89, 94, 100, 255};
-inline constexpr Color RED_PIECE{163, 53, 58, 255};
-inline constexpr Color BLUE_PIECE{40, 83, 139, 255};
+inline constexpr Color BACKGROUND{248, 246, 239, 255}, INK{32, 54, 50, 255}, MUTED{87, 105, 97, 255};
+inline constexpr Color RED_PIECE{198, 66, 54, 255}, BLUE_PIECE{36, 98, 162, 255};
+inline constexpr Color GREEN{21, 92, 77, 255}, TINT{219, 234, 222, 255}, EDGE{219, 221, 208, 255};
+inline constexpr Color GOLD{170, 96, 10, 255}, SOFT{238, 237, 228, 255};
 
 using Board = decltype(GameState::board);
-
 struct BoardLayout {
-    int left;
-    int top;
-    int cellSize;
+    int left, top, cellSize;
 };
+inline constexpr int WIDTH = 1100, HEIGHT = 760;
+inline constexpr BoardLayout GAME_BOARD{76, 135, 104};
+inline constexpr int PANEL = 666, PANEL_WIDTH = 380;
+inline constexpr Rectangle BACK{932, 20, 118, 44};
 
-// Compare two squares. Return true when both coordinates match.
-bool sameSquare(Position first, Position second);
-
-// Translate a window position to a zero-based board square.
-// Return std::nullopt outside the layout, including its right and bottom edges.
+void initFonts();
+void freeFonts();
+Vector2 uiMouse();
+Camera2D uiCamera();
+void label(const char* text, int x, int y, int size, Color color = INK, bool serif = false);
+void drawCenteredText(const char* text, int x, int y, int size, Color color, bool serif = false);
+void box(Rectangle rect, Color color, float radius = 10);
+void drawButton(Rectangle bounds, const char* text, bool enabled = true, Color color = GREEN);
+void header(const char* section);
+void dice(int x, int y, int die);
+void disc(int x, int y, int radius, int piece);
+const char* sideName(int side);
+bool sameSquare(Position a, Position b);
 std::optional<Position> squareAt(BoardLayout layout, Vector2 mouse);
-
-// Draw a label centered on the given window coordinates.
-void drawCenteredText(const char* label, int x, int y, int size, Color color);
-
-// Draw a button in the window and dim it when its action is unavailable.
-void drawButton(Rectangle bounds, const char* label, bool enabled = true,
-                Color color = INK);
-
-// Draw the board and pieces at the given layout in the window.
-// Outline eligible pieces from moves and fill the selected piece's legal targets.
-// Outline both endpoints of markedMove when showing a hint or replay step.
-void drawBoard(BoardLayout layout, const Board& board,
-               const std::optional<Position>& selected = std::nullopt,
-               const std::vector<Move>& moves = {},
-               const std::optional<Move>& markedMove = std::nullopt);
+void drawBoard(BoardLayout layout, const Board& board, const std::optional<Position>& selected = std::nullopt,
+               const std::vector<Move>& moves = {}, const std::optional<Move>& markedMove = std::nullopt,
+               const std::optional<Move>& previous = std::nullopt);
+void boardLegend();

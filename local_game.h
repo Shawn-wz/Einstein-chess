@@ -15,12 +15,22 @@ struct TurnRecord {
     std::optional<std::mt19937> randomEngine;
 };
 
+enum class Level { Random, Greedy, Normal, Hard, Master, Custom };
+
+struct ComputerSettings {
+    Level level = Level::Normal;
+    bool neural = false;
+    int depth = 5;
+    int milliseconds = 50;
+};
+
 // Store the current position, pending roll, and history of a local game.
 struct LocalGame {
     GameState state;
     int die = 0; // Zero means the current turn has not rolled yet.
     std::vector<TurnRecord> history;
     std::mt19937 randomEngine;
+    ComputerSettings computer{};
 };
 
 // Create a local game with red to move and a shuffled computer opening.
@@ -50,6 +60,9 @@ Move chooseLocalMove(const GameState& game, const std::vector<Move>& moves);
 // Return the move played, or std::nullopt with game unchanged if play is finished
 // or it is the player's turn.
 std::optional<Move> playComputerTurn(LocalGame& game);
+
+// Validate and commit a GUI engine reply for the pending computer roll.
+bool playComputerMove(LocalGame& game, const Move& move);
 
 // Restore the latest player turn and discard it and any later moves.
 // Return true after restoring the board, piece positions, side to move, pending

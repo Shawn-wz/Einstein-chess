@@ -7,24 +7,20 @@ namespace {
 
 constexpr std::size_t SAVES_PER_PAGE = 6;
 constexpr int LIST_LEFT = 48;
-constexpr int PREVIEW_LEFT = 345;
-constexpr BoardLayout PREVIEW_BOARD{PREVIEW_LEFT, 107, 52};
-constexpr Rectangle PREVIOUS{48, 392, 88, 32};
-constexpr Rectangle NEXT{200, 392, 88, 32};
-constexpr Rectangle SAVE_NEW{48, 488, 102, 44};
-constexpr Rectangle OVERWRITE{157, 488, 107, 44};
-constexpr Rectangle DELETE_SAVE{271, 488, 89, 44};
-constexpr Rectangle LOAD{367, 488, 119, 44};
-constexpr Rectangle REPLAY{493, 488, 96, 44};
-constexpr Rectangle BACK{596, 488, 100, 44};
-constexpr Color ROW_COLOR{231, 221, 203, 255};
-constexpr Color SELECTED_ROW{164, 201, 177, 255};
+constexpr int PREVIEW_LEFT = 551;
+constexpr BoardLayout PREVIEW_BOARD{PREVIEW_LEFT, 156, 80};
+constexpr Rectangle PREVIOUS{48, 537, 119, 44};
+constexpr Rectangle NEXT{318, 537, 119, 44};
+constexpr Rectangle SAVE_NEW{48, 672, 155, 50};
+constexpr Rectangle OVERWRITE{218, 672, 155, 50};
+constexpr Rectangle DELETE_SAVE{388, 672, 155, 50};
+constexpr Rectangle LOAD{558, 672, 155, 50};
+constexpr Rectangle REPLAY{728, 672, 155, 50};
+constexpr Rectangle CANCEL{898, 672, 155, 50};
 
 // Locate a visible row by its zero-based index on the current page.
 // Return its bounds in window coordinates.
-Rectangle rowBounds(std::size_t row) {
-    return {LIST_LEFT, 92.0f + static_cast<float>(row) * 48, 240, 44};
-}
+Rectangle rowBounds(std::size_t row) { return {LIST_LEFT, 119.0f + static_cast<float>(row) * 68, 389, 60}; }
 
 // Count the pages needed for the listed saves. Return at least one for an empty list.
 std::size_t pageCount(const SaveScreen& screen) {
@@ -43,11 +39,11 @@ void selectSave(SaveScreen& screen, int number) {
 const char* confirmPrompt(GuiSaveAction action, int number, bool finished) {
     switch (action) {
     case GuiSaveAction::Load:
-        return TextFormat(finished ? "View the result of save %d?" : "Load save %d?", number);
+        return TextFormat(finished ? "查看存档 %d 的终局？" : "载入存档 %d，替换当前对局？", number);
     case GuiSaveAction::Overwrite:
-        return TextFormat("Overwrite save %d with the current game?", number);
+        return TextFormat("用当前对局覆盖存档 %d？", number);
     case GuiSaveAction::Delete:
-        return TextFormat("Permanently delete save %d?", number);
+        return TextFormat("永久删除存档 %d？", number);
     }
     return "";
 }
@@ -60,7 +56,7 @@ std::optional<LocalGame> readSelectedSave(SaveScreen& screen) {
     auto loaded = loadGame(number);
     if (!loaded) {
         openSaveScreen(screen, number);
-        screen.message = "Could not load this save.";
+        screen.message = "无法载入存档。";
     }
     return loaded;
 }
@@ -69,7 +65,7 @@ std::optional<LocalGame> readSelectedSave(SaveScreen& screen) {
 // Refresh the list after a write or failure. Return Loaded after replacing game,
 // ViewResult for a finished save in screen.preview, or Stay after other actions.
 SaveScreenResult confirmAction(SaveScreen& screen, std::optional<LocalGame>& game,
-                                std::optional<int>& sourceNumber) {
+                               std::optional<int>& sourceNumber) {
     const int number = *screen.number;
     const GuiSaveAction action = *screen.confirmation;
     screen.confirmation.reset();
@@ -90,16 +86,16 @@ SaveScreenResult confirmAction(SaveScreen& screen, std::optional<LocalGame>& gam
     if (action == GuiSaveAction::Overwrite) {
         const bool saved = overwriteSave(*game, number);
         openSaveScreen(screen, number);
-        screen.message = saved ? TextFormat("Save %d overwritten.", number)
-                               : TextFormat("Could not overwrite save %d.", number);
+        screen.message =
+            saved ? TextFormat("已覆盖存档 %d。", number) : TextFormat("无法覆盖存档 %d。", number);
     } else {
         const bool deleted = deleteSave(number);
         if (deleted && sourceNumber == number) {
             sourceNumber.reset();
         }
         openSaveScreen(screen, deleted ? std::nullopt : std::optional<int>{number});
-        screen.message = deleted ? TextFormat("Save %d deleted.", number)
-                                 : TextFormat("Could not delete save %d.", number);
+        screen.message =
+            deleted ? TextFormat("已删除存档 %d。", number) : TextFormat("无法删除存档 %d。", number);
     }
     return SaveScreenResult::Stay;
 }
@@ -107,26 +103,21 @@ SaveScreenResult confirmAction(SaveScreen& screen, std::optional<LocalGame>& gam
 // Draw the selected slot's board and turn information to the window.
 // Show a status message in the preview area for an empty or unreadable selection.
 void drawSavePreview(const SaveScreen& screen) {
-    if (screen.number) {
-        DrawText(TextFormat("Save %d preview", *screen.number), PREVIEW_LEFT, 52, 22, INK);
-    }
     if (!screen.preview) {
-        DrawText(screen.number ? "Could not read this save." : "Select a save to preview it.",
-                 PREVIEW_LEFT, 120, 19, MUTED);
+        label(screen.number ? "无法读取此存档" : "选择左侧存档预览棋局", PREVIEW_LEFT, 320, 25, MUTED);
         return;
     }
     const LocalGame& saved = *screen.preview;
     drawBoard(PREVIEW_BOARD, saved.state.board);
-    const char* player = saved.state.playerSide == RED ? "Red" : "Blue";
-    const char* side = saved.state.currentSide == RED ? "Red" : "Blue";
-    DrawText(TextFormat("You play %s", player), PREVIEW_LEFT, 380, 18, MUTED);
-    if (hasWon(saved.state)) {
-        DrawText(TextFormat("%s wins", side), PREVIEW_LEFT, 404, 20, INK);
-    } else if (saved.die == 0) {
-        DrawText(TextFormat("%s to move. Not rolled.", side), PREVIEW_LEFT, 404, 20, INK);
-    } else {
-        DrawText(TextFormat("%s to move. Roll %d.", side, saved.die), PREVIEW_LEFT, 404, 20, INK);
-    }
+    label(TextFormat("你执%s   /   已走 %d 手", sideName(saved.state.playerSide), int(saved.history.size())),
+          PREVIEW_LEFT, 589, 21);
+    const char* side = sideName(saved.state.currentSide);
+    if (hasWon(saved.state))
+        label(TextFormat("%s获胜", side), PREVIEW_LEFT, 622, 20, GREEN);
+    else if (saved.die)
+        label(TextFormat("%s走棋，已掷 %d 点", side, saved.die), PREVIEW_LEFT, 622, 20, MUTED);
+    else
+        label(TextFormat("%s待掷骰", side), PREVIEW_LEFT, 622, 20, MUTED);
 }
 
 } // namespace
@@ -139,9 +130,8 @@ void openSaveScreen(SaveScreen& screen, std::optional<int> preferredNumber) {
     if (!preferredNumber) {
         return;
     }
-    const auto slot = std::find_if(screen.entries.begin(), screen.entries.end(), [&](const SaveInfo& entry) {
-        return entry.number == *preferredNumber;
-    });
+    const auto slot = std::find_if(screen.entries.begin(), screen.entries.end(),
+                                   [&](const SaveInfo& entry) { return entry.number == *preferredNumber; });
     if (slot != screen.entries.end()) {
         screen.page = static_cast<std::size_t>(slot - screen.entries.begin()) / SAVES_PER_PAGE;
         selectSave(screen, *preferredNumber);
@@ -151,20 +141,19 @@ void openSaveScreen(SaveScreen& screen, std::optional<int> preferredNumber) {
 // Handle selection, pagination, and save actions for the browser.
 // Update the screen and change the active game and source only after a valid load,
 // or clear the source after deleting it. Return the requested page change or Stay.
-SaveScreenResult clickSaveScreen(SaveScreen& screen, Vector2 mouse,
-                                 std::optional<LocalGame>& game,
+SaveScreenResult clickSaveScreen(SaveScreen& screen, Vector2 mouse, std::optional<LocalGame>& game,
                                  std::optional<int>& sourceNumber) {
     if (screen.confirmation) {
         if (CheckCollisionPointRec(mouse, LOAD)) {
             return confirmAction(screen, game, sourceNumber);
         }
-        if (CheckCollisionPointRec(mouse, BACK)) {
+        if (CheckCollisionPointRec(mouse, CANCEL)) {
             screen.confirmation.reset();
         }
         return SaveScreenResult::Stay;
     }
 
-    if (CheckCollisionPointRec(mouse, BACK)) {
+    if (CheckCollisionPointRec(mouse, CANCEL)) {
         return SaveScreenResult::Back;
     }
     if (CheckCollisionPointRec(mouse, PREVIOUS) && screen.page > 0) {
@@ -175,9 +164,9 @@ SaveScreenResult clickSaveScreen(SaveScreen& screen, Vector2 mouse,
         const auto path = saveGame(*game);
         if (path) {
             openSaveScreen(screen);
-            screen.message = "Game saved to " + path->generic_string() + ".";
+            screen.message = "已保存至 " + path->generic_string() + ".";
         } else {
-            screen.message = "Could not create a new save.";
+            screen.message = "无法新建存档。";
         }
     } else if (game && screen.number && CheckCollisionPointRec(mouse, OVERWRITE)) {
         screen.confirmation = GuiSaveAction::Overwrite;
@@ -206,44 +195,41 @@ SaveScreenResult clickSaveScreen(SaveScreen& screen, Vector2 mouse,
 // Draw the browser's visible rows, the selected board, and the footer to the window.
 // Replace the footer with confirmation controls while an action is pending.
 void drawSaveScreen(const SaveScreen& screen, bool hasGame, std::optional<int> sourceNumber) {
-    DrawText("Save files", LIST_LEFT, 32, 32, INK);
+    header("存档与复盘");
     const std::size_t start = screen.page * SAVES_PER_PAGE;
     const std::size_t end = std::min(start + SAVES_PER_PAGE, screen.entries.size());
     for (std::size_t i = start; i < end; ++i) {
         const SaveInfo& entry = screen.entries[i];
         const Rectangle row = rowBounds(i - start);
         const int y = static_cast<int>(row.y);
-        DrawRectangleRec(row, screen.number == entry.number ? SELECTED_ROW : ROW_COLOR);
-        DrawText(TextFormat(sourceNumber == entry.number ? "Save %d (source)" : "Save %d", entry.number),
-                 LIST_LEFT + 8, y + 4, 17, INK);
-        const std::string date = formatSaveTime(entry);
-        DrawText(date.c_str(), LIST_LEFT + 8, y + 24, 15, MUTED);
-        if (entry.winner) {
-            DrawText(*entry.winner == RED ? "Red won" : "Blue won", LIST_LEFT + 163, y + 24, 15, MUTED);
-        } else if (!entry.playerSide) {
-            DrawText("Unreadable", LIST_LEFT + 154, y + 24, 15, MUTED);
-        }
+        box(row, screen.number == entry.number ? TINT : SOFT);
+        label(TextFormat(sourceNumber == entry.number ? "存档 %d  /  来源" : "存档 %d", entry.number),
+              LIST_LEFT + 16, y + 6, 21);
+        label(formatSaveTime(entry).c_str(), LIST_LEFT + 16, y + 33, 18, MUTED);
+        const char* status = entry.winner       ? TextFormat("%s胜", sideName(*entry.winner))
+                             : entry.playerSide ? "进行中"
+                                                : "无法读取";
+        label(status, LIST_LEFT + 284, y + 20, 20, MUTED);
     }
-    if (screen.entries.empty()) {
-        DrawText("No save files", LIST_LEFT, 102, 19, MUTED);
-    }
-    drawButton(PREVIOUS, "Prev", screen.page > 0);
-    drawButton(NEXT, "Next", screen.page + 1 < pageCount(screen));
-    drawCenteredText(TextFormat("%zu/%zu", screen.page + 1, pageCount(screen)), 168, 408, 17, MUTED);
+    if (screen.entries.empty()) label("暂无存档", LIST_LEFT, 139, 23, MUTED);
+    drawButton(PREVIOUS, "上一页", screen.page > 0, SOFT);
+    drawButton(NEXT, "下一页", screen.page + 1 < pageCount(screen), SOFT);
+    drawCenteredText(TextFormat("%d / %d", int(screen.page) + 1, int(pageCount(screen))), 242, 559, 21,
+                     MUTED);
     drawSavePreview(screen);
 
     const bool finished = screen.preview && hasWon(screen.preview->state);
     if (screen.confirmation) {
-        DrawText(confirmPrompt(*screen.confirmation, *screen.number, finished), LIST_LEFT, 451, 20, INK);
-        drawButton(LOAD, "Confirm", true, *screen.confirmation == GuiSaveAction::Delete ? RED_PIECE : INK);
-        drawButton(BACK, "Cancel");
+        label(confirmPrompt(*screen.confirmation, *screen.number, finished), LIST_LEFT, 615, 19, INK);
+        drawButton(LOAD, "确认", true, *screen.confirmation == GuiSaveAction::Delete ? RED_PIECE : INK);
+        drawButton(CANCEL, "取消");
     } else {
-        DrawText(screen.message.c_str(), LIST_LEFT, 451, 20, INK);
-        drawButton(SAVE_NEW, "Save new", hasGame);
-        drawButton(OVERWRITE, "Overwrite", hasGame && screen.number.has_value());
-        drawButton(DELETE_SAVE, "Delete", screen.number.has_value());
-        drawButton(LOAD, finished ? "View result" : "Load", screen.preview.has_value());
-        drawButton(REPLAY, "Replay", screen.preview.has_value());
-        drawButton(BACK, "Back");
+        label(screen.message.c_str(), LIST_LEFT, 615, 19, INK);
+        drawButton(SAVE_NEW, "新建存档", hasGame);
+        drawButton(OVERWRITE, "覆盖", hasGame && screen.number.has_value());
+        drawButton(DELETE_SAVE, "删除", screen.number.has_value(), RED_PIECE);
+        drawButton(LOAD, finished ? "查看终局" : "载入", screen.preview.has_value());
+        drawButton(REPLAY, "复盘", screen.preview.has_value());
+        drawButton(CANCEL, "返回", true, SOFT);
     }
 }

@@ -1,14 +1,27 @@
 #pragma once
-
-#include <cstddef>
-
 #include "gui_board.h"
-#include "local_game.h"
+#include "gui_analysis.h"
 
-// Handle a replay button click. Keep step between zero and game.history.size().
-// Return true for Back, or false to stay in the replay. Only step may change.
-bool clickReplay(const LocalGame& game, std::size_t& step, Vector2 mouse);
+struct VariationPosition {
+    GameState state;
+    int die;
+};
 
-// Draw the recorded position at step and the corresponding move and dice to the window.
-// Step zero shows the opening. The final step shows game.state.
-void drawReplay(const LocalGame& game, std::size_t step, BoardLayout board);
+struct Replay {
+    int step = 0;
+    int firstRow = 0;
+    bool playing = false;
+    bool dragging = false;
+    bool showBest = false;
+    int speed = 1;
+    double nextAt = 0;
+    std::vector<TurnAnalysis> analysis;
+    std::vector<VariationPosition> variation;
+    std::optional<Position> selected;
+    std::optional<Move> hint;
+};
+
+void openReplay(Replay& replay, const LocalGame& game);
+// Process keyboard, mouse and autoplay. Return true to leave the replay.
+bool updateReplay(Replay& replay, const LocalGame& game, Vector2 mouse, bool click);
+void drawReplay(const Replay& replay, const LocalGame& game);

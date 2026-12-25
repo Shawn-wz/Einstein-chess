@@ -16,6 +16,7 @@ namespace {
 constexpr char SAVE_DIRECTORY[] = "save";
 constexpr char SAVE_EXTENSION[] = ".txt";
 constexpr char SAVE_FORMAT[] = "EinsteinChessReplay1";
+constexpr char SAVE_WITH_ENGINE[] = "EinsteinChessReplay2";
 
 enum class SaveResult { Written, Unavailable, Failed };
 
@@ -40,7 +41,13 @@ bool writeSaveFile(const LocalGame& localGame,
     const auto& history = localGame.history;
     const GameState& start = history.empty() ? localGame.state : history.front().before;
     std::ofstream output(temporaryFile);
-    output << SAVE_FORMAT << '\n';
+    const auto& settings = localGame.computer;
+    if (settings.level == Level::Normal) {
+        output << SAVE_FORMAT << '\n';
+    } else {
+        output << SAVE_WITH_ENGINE << '\n' << static_cast<int>(settings.level) << ' '
+               << settings.neural << ' ' << settings.depth << ' ' << settings.milliseconds << '\n';
+    }
     output << start.playerSide << ' ' << start.currentSide << ' '
            << localGame.die << ' ' << history.size() << '\n';
     for (const auto& row : start.board) {
@@ -163,7 +170,16 @@ bool readTurn(std::istream& input, LocalGame& game) {
 // Read a save and rebuild its snapshots by replaying its legal moves.
 bool readSaveData(std::istream& input, LocalGame& game) {
     std::string format;
-    if (!(input >> format) || format != SAVE_FORMAT) {
+    if (!(input >> format)) return false;
+    if (format == SAVE_WITH_ENGINE) {
+        auto& settings = game.computer;
+        int level;
+        if (!(input >> level >> settings.neural >> settings.depth >> settings.milliseconds) ||
+            level < 0 || level > static_cast<int>(Level::Custom) ||
+            settings.depth < 1 || settings.depth > 12 ||
+            settings.milliseconds < 1 || settings.milliseconds > 500) return false;
+        settings.level = static_cast<Level>(level);
+    } else if (format != SAVE_FORMAT) {
         return false;
     }
 

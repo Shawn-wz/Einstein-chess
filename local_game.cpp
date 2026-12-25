@@ -60,8 +60,8 @@ int rollLocalDie(LocalGame& game) {
 // Check and apply a player's move for the pending roll.
 // Return true after updating game.state and game.history and clearing game.die.
 // Return false with game unchanged if the turn or move is invalid.
-bool playPlayerMove(LocalGame& game, const Move& move) {
-    if (game.state.currentSide != game.state.playerSide || hasWon(game.state)) {
+static bool playCheckedMove(LocalGame& game, const Move& move, bool player) {
+    if ((game.state.currentSide == game.state.playerSide) != player || hasWon(game.state)) {
         return false;
     }
     const auto moves = getLegalMoves(game.state, game.die);
@@ -74,6 +74,14 @@ bool playPlayerMove(LocalGame& game, const Move& move) {
     }
     commitMove(game, move);
     return true;
+}
+
+bool playPlayerMove(LocalGame& game, const Move& move) {
+    return playCheckedMove(game, move, true);
+}
+
+bool playComputerMove(LocalGame& game, const Move& move) {
+    return playCheckedMove(game, move, false);
 }
 
 // Choose the move used by the local computer and the hint.
