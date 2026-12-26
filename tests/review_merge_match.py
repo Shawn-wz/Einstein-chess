@@ -4,7 +4,7 @@ import csv
 import json
 import math
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
 
@@ -64,9 +64,20 @@ def main() -> None:
     for path in paths:
         with path.open() as data:
             for raw in csv.DictReader(data):
-                row = {k: int(v) for k, v in raw.items()}
+                row = {}
+                for key, value in raw.items():
+                    if key in ("red_layout", "blue_layout"):
+                        row[key] = value
+                    else:
+                        row[key] = int(value)
                 color = row["a_color"]
                 game = games[row["seed"], color]
+                if "red_layout" in row:
+                    for text in (row["red_layout"], row["blue_layout"]):
+                        assert sorted(text) == list("123456")
+                    if game:
+                        assert (game[0]["red_layout"], game[0]["blue_layout"]) == (
+                            row["red_layout"], row["blue_layout"])
                 assert color in (1, -1) and row["ply"] == len(game) + 1
                 assert row["side"] == (1 if len(game) % 2 == 0 else -1)
                 assert row["die"] in range(1, 7) and row["pieces"] in range(1, 13)
@@ -78,9 +89,13 @@ def main() -> None:
     seeds = sorted({key[0] for key in games})
     scores = []
     actor_rows = {"A": [], "B": []}
+    layout_counts = Counter() if "red_layout" in next(iter(games.values()))[0] else None
     for seed in seeds:
         red, blue = games[seed, 1], games[seed, -1]
         assert red and blue and red[-1]["winner"] and blue[-1]["winner"]
+        if layout_counts is not None:
+            assert (red[0]["red_layout"], red[0]["blue_layout"]) == (blue[0]["red_layout"], blue[0]["blue_layout"])
+            layout_counts[red[0]["red_layout"], red[0]["blue_layout"]] += 1
         assert all(a["die"] == b["die"] for a, b in zip(red, blue))
         scores.append(int(red[-1]["winner"] == 1) + int(blue[-1]["winner"] == -1))
         for game in (red, blue):
@@ -95,6 +110,9 @@ def main() -> None:
     print("pairs", len(scores), "scores 0/1/2", counts,
           "A wins", sum(scores), "rate %", round(100 * sum(scores) / (2 * len(scores)), 4),
           "95% CI", lo, hi, "sign p", round(p_value, 4))
+    if layout_counts is not None:
+        print("layout pairs distinct", len(layout_counts), "top",
+              layout_counts.most_common(5))
     summary = {
         "pairs": len(scores),
         "wins": sum(scores),
@@ -106,6 +124,12 @@ def main() -> None:
         "scores": scores,
         "actors": {},
     }
+    if layout_counts is not None:
+        summary["layout_pairs"] = {
+            "distinct": len(layout_counts),
+            "top": [{"red": red, "blue": blue, "pairs": count}
+                    for (red, blue), count in layout_counts.most_common(10)],
+        }
     for actor in ("A", "B"):
         rows = actor_rows[actor]
         actor_summary = {"overall": summarize(rows), "ply": {}, "pieces": {}}

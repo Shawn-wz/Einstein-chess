@@ -179,7 +179,7 @@ if ($code -ne 0) {
 
 if ($Gui) {
     Copy-Item -LiteralPath $glfwDll -Destination $buildDir -Force
-    Copy-Item -LiteralPath (Join-Path $root 'models/value-distilled-v5.txt') -Destination $buildDir -Force
+    Copy-Item -LiteralPath (Join-Path $root 'models/value-student-a2-64.txt') -Destination $buildDir -Force
 }
 Move-Item -Path $temp -Destination $exe -Force
 Write-Host "Built $exe" -ForegroundColor Green

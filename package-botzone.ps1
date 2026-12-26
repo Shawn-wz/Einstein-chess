@@ -2,7 +2,7 @@
 # weights into one standalone source file named botzone.cpp, ready to upload.
 # Read sources beside this script and write build/botzone.cpp. Running the script
 # again replaces the generated file.
-param([string]$Weights = 'models\value-distilled-v5.txt')
+param([string]$Weights = 'models\value-student-a2-64.txt')
 
 $ErrorActionPreference = 'Stop'
 $buildDir = Join-Path $PSScriptRoot 'build'

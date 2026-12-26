@@ -34,9 +34,9 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 
 图形版默认显示 3D 水晶棋子和石质棋盘。按住鼠标左键拖动旋转，滚轮缩放，按 V 切换俯视，R 复位，F11 切换无边框全屏。旋转只改变视角，棋盘边缘的坐标随棋盘转动。
 
-进入「新对局」后选择阵营和难度，点击两枚己方棋子交换位置，或随机布阵。空格掷骰，H 查看提示，Ctrl+Z 悔棋。点击「走法分析」查看候选评分、必胜和危险走法。构建脚本将 GLFW 和 V5 权重复制到可执行文件旁。
+进入「新对局」后选择阵营和难度，点击两枚己方棋子交换位置，或随机布阵。空格掷骰，H 查看提示，Ctrl+Z 悔棋。点击「走法分析」查看候选评分、必胜和危险走法。构建脚本将 GLFW 和当前基线权重（`value-student-a2-64.txt`）复制到可执行文件旁。
 
-图形版提供入门、简单、普通、困难、大师及自定义难度。自定义可选择手工评估或 V5 价值网络、最大深度和时间上限。普通难度沿用三步搜索。
+图形版提供入门、简单、普通、困难、大师及自定义难度。自定义可选择手工评估或当前 64×32 价值网络、最大深度和时间上限。普通难度沿用三步搜索。
 
 从对局或存档进入复盘，拖动时间轴、点击棋谱或用方向键逐手查看。可切换实战与推荐走法、调整播放速度，或从某一手开始独立试走。复盘起始页汇总双方的运气和决策损失。详见[图形版操作与评分说明](documents/development-notes.md#存档和复盘)。
 
@@ -54,11 +54,11 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 .\package-botzone.ps1
 ```
 
-脚本生成单文件提交源码 `build/botzone.cpp`。在 Botzone 的 **EinStein** 项目中选择 C++17，提交该文件。Bot 使用固定布阵和 V5 价值权重下的 50 ms 限时价值搜索（`value-time50`），JSON 接口使用平台提供的 JsonCpp。见 [本地编译与调试说明](documents/development-notes.md#单独编译-botzone-入口)。
+脚本生成单文件提交源码 `build/botzone.cpp`。在 Botzone 的 **EinStein** 项目中选择 C++17，提交该文件。Bot 使用固定布阵和当前基线价值权重（`models/value-student-a2-64.txt`）下的 50 ms 限时价值搜索（`value-time50`），JSON 接口使用平台提供的 JsonCpp。见 [本地编译与调试说明](documents/development-notes.md#单独编译-botzone-入口)。
 
 ## AI 与自动对弈
 
-本地电脑、提示功能和终端版默认策略使用 `search3`；Botzone Bot 使用当前 SOTA 的 `value-time50`（V5 权重）。`search3` 运行三步 **Expectiminimax**，把当前这手计为第一步，对后续可能掷出的六个骰点等权取平均。达到深度上限时，按双方存活棋子的数量和到目标角的距离评估非终局局面。
+本地电脑、提示功能和终端版默认策略使用 `search3`；Botzone Bot 使用当前 `value-time50`（默认权重为 `models/value-student-a2-64.txt`，V5 保留作历史对照）。`search3` 运行三步 **Expectiminimax**，把当前这手计为第一步，对后续可能掷出的六个骰点等权取平均。达到深度上限时，按双方存活棋子的数量和到目标角的距离评估非终局局面。
 
 ```powershell
 .\build.ps1 -Match

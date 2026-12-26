@@ -8,11 +8,10 @@ import time
 
 def run_shard(job: tuple) -> tuple[int, int, float, int]:
     """Run one consecutive seed shard and return its size and elapsed time."""
-    exe, side_a, side_b, start, count, csv_path, log_path = job
+    command, start, count, csv_path, log_path = job
     t0 = time.time()
     with log_path.open("w") as log:
-        subprocess.run([str(exe), side_a, side_b, str(start), str(count), str(csv_path)],
-                       check=True, stdout=log, stderr=subprocess.STDOUT)
+        subprocess.run([str(part) for part in command], check=True, stdout=log, stderr=subprocess.STDOUT)
     return start, count, time.time() - t0, csv_path.stat().st_size
 
 
@@ -27,6 +26,7 @@ def main() -> None:
     parser.add_argument("--exe", type=Path, default=Path("build/merge/merge-match.exe"))
     parser.add_argument("--shard-size", type=int, default=25)
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--schedule", type=Path, default=None, help="layout schedule CSV")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     jobs = []
@@ -34,8 +34,11 @@ def main() -> None:
     start = args.first_seed
     while remaining > 0:
         count = min(args.shard_size, remaining)
-        jobs.append((args.exe, args.side_a, args.side_b, start, count,
-                     args.out / f"match-{start}.csv", args.out / f"shard-{start}.log"))
+        csv_path = args.out / f"match-{start}.csv"
+        command = [args.exe, args.side_a, args.side_b, start, count, csv_path]
+        if args.schedule is not None:
+            command += ["--schedule", args.schedule]
+        jobs.append((command, start, count, csv_path, args.out / f"shard-{start}.log"))
         start += count
         remaining -= count
     t0 = time.time()
