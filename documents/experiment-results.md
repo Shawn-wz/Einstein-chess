@@ -1955,7 +1955,7 @@ $gxx = 'C:\msys64\ucrt64\bin\g++.exe'
 | B 线第三轮与消融 | [exact-search-round3.md](exact-search-round3.md) | 四组合流 1,000 对、五组证明策略消融、离线裁判 |
 | 合流 | [merge-round1.md](merge-round1.md) | 只换网／只换搜索／两者都换 1,000 对 |
 | 基线晋升 | [baseline-promotion.md](baseline-promotion.md) | Botzone 布阵分布与固定 `123456` 确认，64×32 晋升 |
-| 990 ms 限时 | [long-limit-990.md](long-limit-990.md) | 500→990 ms、64×32 与旧宽网 100 对筛选 |
+| 990 ms 限时 | [long-limit-990.md](long-limit-990.md) | 500→990 ms、旧宽网 100 对筛选、128×64 1,000 对确认 52.35%、对 64×32 50 ms 200 对初步 54.00% |
 | 布阵确认 | [layout-round1.md](layout-round1.md) | `125634` 对 `123456` 两批合并 2,000 对 +3.05 个百分点 |
 | 布阵筛选 | [layout-round2.md](layout-round2.md) | 8 种常见阵型 200 对筛选、`164235` 同档备选 |
 | 图形版分析 | [development-notes.md](development-notes.md) | 64×32 固定 3 层、三子以内精确表、5 个百分点失误阈值 |

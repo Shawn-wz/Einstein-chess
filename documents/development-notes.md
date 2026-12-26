@@ -587,7 +587,7 @@ $$
 
 ### 后续进展（2026-12-26）
 
-- **估值与八视角平均：** 八视角均值成为 200,000 条蒸馏标签的生成方式，64×32 学生在四个 1,000 对确认集上通过 50 ms 门槛并取代 V5 成为默认权重；128×64 新学生在 990 ms 的 100 对筛选中领先，仍待确认。见 [AI 研究总结](ai-research-summary.md)、[value-net-round2.md](value-net-round2.md)、[baseline-promotion.md](baseline-promotion.md)、[value-net-round3.md](value-net-round3.md)。
+- **估值与八视角平均：** 八视角均值成为 200,000 条蒸馏标签的生成方式，64×32 学生在四个 1,000 对确认集上通过 50 ms 门槛并取代 V5 成为默认权重；128×64 新学生在 990 ms 的 100 对筛选中领先，通过独立 1,000 对确认（对 V5 52.35%，95% 区间 50.65%–54.05%），并在 200 对小规模直接对打中对当前 64×32 50 ms 为 54.00%（95% 区间 50.25%–57.75%，初步正向），是否启用待定。见 [AI 研究总结](ai-research-summary.md)、[value-net-round2.md](value-net-round2.md)、[baseline-promotion.md](baseline-promotion.md)、[value-net-round3.md](value-net-round3.md)、[long-limit-990.md](long-limit-990.md)。
 - **精确残局：** 上下界求解器发展为 2–4 子精确表与混合搜索，固定样本上显著降低单步错误，但 1,000 对在线对局无收益，保留为离线裁判和图形版三子以内精确分析。见 [exact-search-round1.md](exact-search-round1.md)、[exact-search-round2.md](exact-search-round2.md)、[exact-search-round3.md](exact-search-round3.md)。
 - **布阵与提交：** 学生基线下 `125634` 对 `123456` 两批合并 2,000 对为 +3.05 个百分点（边缘通过），其他常见阵型筛选未见更优者。`package-botzone.ps1` 已支持 `-Layout` 并默认 `125634`；50 ms 64×32 与 990 ms 128×64 两个单文件已生成并上传，线上日志待核对。见 [layout-round1.md](layout-round1.md)、[layout-round2.md](layout-round2.md)。
 
