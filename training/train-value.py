@@ -8,9 +8,8 @@ from torch import Tensor, nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from policy_model import PIECE_COORDINATES, encode_piece_coordinates
+from value_model import LAYERS, build_value_network
 from value_symmetry import augment, disjoint_training_mask
-
-LAYERS = (PIECE_COORDINATES, 32, 16, 1)
 
 
 def read_dataset(path: Path, soft: bool) -> tuple[Tensor, Tensor, Tensor, set[int]]:
@@ -46,15 +45,6 @@ def read_dataset(path: Path, soft: bool) -> tuple[Tensor, Tensor, Tensor, set[in
         raise ValueError(f"{path}: expected at least one position.")
     return (torch.tensor(features, dtype=torch.float32), torch.tensor(labels, dtype=torch.float32),
             torch.tensor(weights, dtype=torch.float32), game_ids)
-
-
-def build_value_network(layers: tuple[int, ...] = LAYERS) -> nn.Sequential:
-    """Return the ReLU MLP that produces one win logit per position."""
-    inputs, first, second, outputs = layers
-    return nn.Sequential(
-        nn.Linear(inputs, first), nn.ReLU(),
-        nn.Linear(first, second), nn.ReLU(), nn.Linear(second, outputs),
-    )
 
 
 def save_model(model: nn.Sequential, prefix: Path, layers: tuple[int, ...] = LAYERS) -> None:
@@ -100,10 +90,8 @@ def train(args: argparse.Namespace) -> None:
     # Keep batch order independent of network width and augmentation draws.
     order = None if args.data_seed is None else torch.Generator().manual_seed(args.data_seed)
     views = torch.Generator().manual_seed(args.seed + 1)
-    batches = DataLoader(
-        TensorDataset(train_features, train_labels, train_weights), batch_size=args.batch_size,
-        shuffle=True, generator=order
-    )
+    dataset = TensorDataset(train_features, train_labels, train_weights)
+    batches = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, generator=order)
     layers = (PIECE_COORDINATES, args.hidden[0], args.hidden[1], 1)
     model = build_value_network(layers)
     if args.init:
@@ -124,6 +112,10 @@ def train(args: argparse.Namespace) -> None:
         print(f"Epoch   0: validation MSE {best_loss:.7f} (initial checkpoint)")
     for epoch in range(1, args.epochs + 1):
         model.train()
+        # Fixed update budgets use full batches with replacement across dataset sizes.
+        if args.steps_per_epoch:
+            indices = torch.randint(len(dataset), (args.steps_per_epoch, args.batch_size), generator=order)
+            batches = (dataset[batch] for batch in indices)
         for features, labels, weights in batches:
             if args.symmetry:
                 features = augment(features, views)
@@ -164,6 +156,7 @@ def main() -> None:
     parser.add_argument("validation", type=Path)
     parser.add_argument("output", type=Path, help="Filename prefix for .pt and .txt")
     parser.add_argument("--epochs", type=int, default=45)
+    parser.add_argument("--steps-per-epoch", type=int, help="Fixed batches with replacement per validation")
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=66103)
@@ -177,6 +170,8 @@ def main() -> None:
     parser.add_argument("--freeze-first", action="store_true", help="Keep the first linear layer fixed")
     parser.add_argument("--patience", type=int, default=0, help="Stop after this many epochs without improvement")
     args = parser.parse_args()
+    if args.steps_per_epoch is not None and args.steps_per_epoch < 1:
+        parser.error("Steps per epoch must be positive.")
     if args.epochs <= 0 or args.batch_size <= 0 or not 0 < args.learning_rate <= 1 or args.patience < 0:
         parser.error("Expected positive epochs, batch size and learning rate, and nonnegative patience.")
     if min(args.hidden) < 1:

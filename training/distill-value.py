@@ -191,8 +191,10 @@ def label(args: argparse.Namespace) -> None:
     if args.workers < 1:
         raise ValueError("workers must be positive.")
     depth = args.depth
-    plans = {split: read_rows(args.out / f"plan{depth}.{split}.jsonl") for split in SPLITS}
-    rows = plans["train"] + plans["validation"]
+    plans = {split: read_rows(args.out / f"plan{depth}.{split}.jsonl") for split in args.splits}
+    rows = [row for group in plans.values() for row in group]
+    if not rows or len({row["id"] for row in rows}) != len(rows):
+        raise ValueError("Expected nonempty plans with globally unique position IDs.")
     teacher_hash = hashlib.sha256(args.teacher.read_bytes()).hexdigest()
     identity = args.out / "teacher.sha256"
     if identity.exists() and identity.read_text().strip() != teacher_hash:
@@ -250,6 +252,7 @@ def main() -> None:
     label_parser.add_argument("--exe", type=Path, default=Path("build/Einstein-value-label.exe"))
     label_parser.add_argument("--teacher", type=Path, default=Path("models/value-selfplay-v1.txt"))
     label_parser.add_argument("--workers", type=int, default=6)
+    label_parser.add_argument("--splits", nargs="+", choices=(*SPLITS, "test"), default=SPLITS)
     label_parser.set_defaults(run=label)
 
     merge_parser = commands.add_parser("merge")
