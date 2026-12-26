@@ -20,27 +20,40 @@ struct Result {
     int proven = -1;
     int depth = 0;
     std::uint64_t nodes = 0;
+    std::uint64_t cuts = 0;
 };
 
-// Hold exact pre-roll values for positions with two or three pieces.
+// Hold exact pre-roll values for two or three pieces, optionally also four.
 // Keys always use the moving player's orientation.
 class Table {
 public:
-    // Enumerate both material splits and return the number of distinct keys.
+    // Enumerate two and three pieces and return the number of distinct keys.
     std::size_t build();
-    // Solve a nonterminal pre-roll position with at most three pieces.
+    // Build the full four-piece extension and return its distinct key count.
+    std::size_t buildFour();
+    // Return the number of pieces covered by exact lookups.
+    int limit() const { return four.empty() ? 3 : 4; }
+    // Return bytes reserved for the four-piece value array alone.
+    std::size_t fourBytes() const { return four.capacity() * sizeof(Units); }
+    // Solve a nonterminal pre-roll position within the table's material limit.
     Units value(const GameState& game);
     // Return the stored value if present, or solve and store a compact position.
     Units solve(const struct Board& board, int side);
 private:
     std::unordered_map<std::uint64_t, Units> values;
+    std::vector<Units> four;
+    std::size_t filled = 0;
+    // Compute the exact pre-roll mean from recursively solved successors.
+    Units evaluate(const struct Board& board, int side);
 };
 
 // Evaluate a nonterminal board for a known roll, in getLegalMoves order.
 // Each iteration has its own node cap. Zero milliseconds means no clock limit.
 // Stop at a proof of optimality unless allScores is requested. Even partial
 // iterations return rigorous intervals. A proven index of -1 means undecided.
+// With prune enabled a sibling's guaranteed score can stop a child early.
 Result search(const GameState& game, int die, Table& table, int maxDepth,
-              std::uint64_t nodesPerDepth, int milliseconds = 0, bool allScores = false);
+              std::uint64_t nodesPerDepth, int milliseconds = 0, bool allScores = false,
+              bool prune = false);
 
 } // namespace endgame

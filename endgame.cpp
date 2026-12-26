@@ -141,12 +141,158 @@ Bounds intersect(Bounds a, Bounds b) {
     return v;
 }
 
+// Use each team's own orientation, so its goal (square 25) is always absent.
+using Layout = std::array<int, 6>;
+
+// Encode a fixed-size team by its live mask and base-24 coordinates.
+int layoutCode(const Layout& squares) {
+    int mask = 0, code = 0, stride = 1;
+    for (int i = 0; i < 6; ++i) {
+        if (!squares[i]) continue;
+        mask |= 1 << i;
+        code = code * 24 + squares[i] - 1;
+        stride *= 24;
+    }
+    return stride == 24 ? code : mask * stride + code;
+}
+
+// Reflect one team's squares across the main diagonal.
+Layout transpose(Layout squares) {
+    for (int& p : squares)
+        if (p) p = 5 * ((p - 1) % 5) + (p - 1) / 5 + 1;
+    return squares;
+}
+
+// Read a layout in reversed piece-number order.
+Layout reverseIds(Layout team) {
+    std::reverse(team.begin(), team.end());
+    return team;
+}
+
+// Give both number orders the same rank. Put representatives of transpose
+// pairs first so only these rows are needed in a Cartesian product of teams.
+struct Layouts {
+    std::vector<Layout> rows;
+    std::vector<int> rank, reflected;
+    int representatives = 0;
+
+    // Enumerate all non-overlapping placements of a team of the given size.
+    explicit Layouts(int count) {
+        int capacity = 64;
+        for (int i = 0; i < count; ++i) capacity *= 24;
+        rank.resize(capacity);
+        Layout team{};
+        enumerate(team, 0, count, 0);
+        auto split = std::partition(rows.begin(), rows.end(), [](const Layout& row) {
+            Layout mirror = transpose(row);
+            return layoutCode(row) <= std::min(layoutCode(mirror), layoutCode(reverseIds(mirror)));
+        });
+        representatives = static_cast<int>(split - rows.begin());
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+            rank[layoutCode(rows[i])] = i;
+            rank[layoutCode(reverseIds(rows[i]))] = i;
+        }
+        for (const auto& row : rows) reflected.push_back(rank[layoutCode(transpose(row))]);
+    }
+
+    // Generate one row per number-reversal orbit, ignoring singleton IDs.
+    void enumerate(Layout& team, int start, int left, unsigned used) {
+        if (left == 0) {
+            if (layoutCode(team) <= layoutCode(reverseIds(team))) rows.push_back(team);
+            return;
+        }
+        for (int i = start; i <= 6 - left; ++i) {
+            for (int p = 1; p <= 24; ++p) {
+                if (used & (1u << p)) continue;
+                team[i] = p;
+                enumerate(team, i + 1, left - 1, used | (1u << p));
+                team[i] = 0;
+            }
+            if (!used && left == 1) break;
+        }
+    }
+};
+
+// Construct the indexing data only for experiments that request four pieces.
+struct FourLayouts {
+    Layouts single{1}, pair{2}, triple{3};
+    std::size_t pairs = pair.representatives * pair.rows.size();
+    std::size_t mixed = single.representatives * triple.rows.size();
+};
+
+// Share immutable ranks across all full tables in this process.
+const FourLayouts& layouts() {
+    static const FourLayouts data;
+    return data;
+}
+
+// Rank the moving team first in 2v2, the singleton first in both mixed
+// splits. Reflect both teams together, including when the first is symmetric.
+std::size_t fourIndex(const Board& board, int side) {
+    const auto& data = layouts();
+    Layout team[2]{};
+    int count = 0;
+    for (int i = 0; i < 6; ++i) {
+        team[0][i] = board.square[i];
+        int blue = board.square[i + 6];
+        team[1][i] = blue ? 26 - blue : 0;
+        count += team[side][i] != 0;
+    }
+    int first = count == 3 ? 1 - side : side;
+    const auto& rows = count == 2 ? data.pair : data.single;
+    const auto& cols = count == 2 ? data.pair : data.triple;
+    int a = rows.rank[layoutCode(team[first])];
+    int b = cols.rank[layoutCode(team[1 - first])];
+    std::size_t offset = count == 2 ? 0 : data.pairs + (count == 3 ? data.mixed : 0);
+    return offset + std::min(a * cols.rows.size() + b,
+                             rows.reflected[a] * cols.rows.size() + cols.reflected[b]);
+}
+
 } // namespace
 
-// Evaluate each piece just once before accounting for shared dice.
+// Visit every disjoint pair of layouts, including both turns for 1v3.
+std::size_t Table::buildFour() {
+    if (!four.empty()) return filled;
+    build();
+    const auto& data = layouts();
+    four.assign(data.pairs + 2 * data.mixed, SCALE + 1);
+    for (bool mixed : {false, true}) {
+        const auto& red = mixed ? data.single : data.pair;
+        const auto& blue = mixed ? data.triple : data.pair;
+        for (int r = 0; r < red.representatives; ++r) {
+            Board base;
+            for (int i = 0; i < 6; ++i)
+                if (red.rows[r][i]) base.put(i, red.rows[r][i]);
+            for (const Layout& other : blue.rows) {
+                Board board = base;
+                for (int i = 0; i < 6; ++i)
+                    if (other[i]) board.put(i + 6, 26 - other[i]);
+                if (board.count != 4) continue;
+                solve(board, 0);
+                if (mixed) solve(board, 1);
+            }
+        }
+    }
+    return filled;
+}
+
+// Look up small positions by full key and four-piece positions by dense index.
 Units Table::solve(const Board& board, int side) {
+    if (board.count == 4) {
+        auto& cell = four[fourIndex(board, side)];
+        if (cell > SCALE) {
+            cell = evaluate(board, side);
+            ++filled;
+        }
+        return cell;
+    }
     Key key = board.key(side);
     if (auto it = values.find(key); it != values.end()) return it->second;
+    return values.emplace(key, evaluate(board, side)).first->second;
+}
+
+// Evaluate each piece just once before accounting for shared dice.
+Units Table::evaluate(const Board& board, int side) {
     std::array<Bounds, 6> best{};
     for (int i = 0; i < 6; ++i) {
         int piece = side * 6 + i;
@@ -166,15 +312,14 @@ Units Table::solve(const Board& board, int side) {
     }
     auto v = average(board.mask[side], best);
     assert(v.low == v.high);
-    values.emplace(key, v.low);
     return v.low;
 }
 
 // Validate material before entering the small-table recursion.
 Units Table::value(const GameState& game) {
     Board b(game);
-    if (b.count > 3 || !b.mask[0] || !b.mask[1] || (b.occupant[25] > 0 && b.occupant[25] <= 6) ||
-        b.occupant[1] > 6) throw std::invalid_argument("Expected a nonterminal two/three-piece board");
+    if (b.count > limit() || !b.mask[0] || !b.mask[1] || (b.occupant[25] > 0 && b.occupant[25] <= 6) ||
+        b.occupant[1] > 6) throw std::invalid_argument("Expected a nonterminal position within table limit");
     return solve(b, game.currentSide == BLUE);
 }
 
@@ -219,12 +364,15 @@ struct Solver {
     Table& table;
     Clock::time_point deadline;
     std::vector<Entry> cache;
+    bool prune;
+    std::uint64_t cuts = 0;
     std::uint64_t left = 0;
     bool stopped = false;
 
-    // A depth-zero node still proves every immediately winning roll.
-    Bounds before(const Board& board, int side, int depth) {
-        if (board.count <= 3) {
+    // A depth-zero node still proves every immediately winning roll. A
+    // lower bound of cutoff suffices to rule out improving the parent.
+    Bounds before(const Board& board, int side, int depth, Units cutoff = SCALE) {
+        if (board.count <= table.limit()) {
             Units exact = table.solve(board, side);
             return {exact, exact};
         }
@@ -235,6 +383,10 @@ struct Solver {
         if (slot.key == key) {
             prior = slot.bounds;
             if (slot.depth >= depth || prior.low == prior.high) return prior;
+            if (prior.low >= cutoff) {
+                ++cuts;
+                return prior;
+            }
         }
         if (stopped || !left || (left % 128 == 0 && Clock::now() >= deadline)) {
             stopped = true;
@@ -253,19 +405,30 @@ struct Solver {
                     break;
                 }
             }
-            if (best[i].low == SCALE || depth == 0) continue;
-            best[i] = {0, 0};
-            for (int to : moves) {
-                if (!to) break;
-                Board child = board;
-                child.put(piece, to);
-                Bounds v = complement(before(child, 1 - side, depth - 1));
-                best[i].low = std::max(best[i].low, v.low);
-                best[i].high = std::max(best[i].high, v.high);
-                if (best[i].low == SCALE) break;
-                if (stopped) {
-                    best[i].high = SCALE;
-                    break;
+            if (best[i].low < SCALE && depth > 0) {
+                best[i] = {0, 0};
+                for (int to : moves) {
+                    if (!to) break;
+                    Board child = board;
+                    child.put(piece, to);
+                    Units threshold = prune ? SCALE - best[i].low : SCALE;
+                    Bounds v = complement(before(child, 1 - side, depth - 1, threshold));
+                    best[i].low = std::max(best[i].low, v.low);
+                    best[i].high = std::max(best[i].high, v.high);
+                    if (best[i].low == SCALE) break;
+                    if (stopped) {
+                        best[i].high = SCALE;
+                        break;
+                    }
+                }
+            }
+            // Unvisited pieces retain [0,1]. Never mark a partial result as
+            // a completed cache entry at this depth.
+            if (cutoff < SCALE && (board.mask[side] >> (i + 1)) && best[i].low > 0) {
+                Bounds partial = average(board.mask[side], best);
+                if (partial.low >= cutoff) {
+                    ++cuts;
+                    return intersect(prior, partial);
                 }
             }
         }
@@ -290,7 +453,7 @@ int winner(const std::vector<Bounds>& candidates) {
 
 // Keep intersecting root bounds across iterations and interrupted branches.
 Result search(const GameState& game, int die, Table& table, int maxDepth,
-              std::uint64_t nodesPerDepth, int milliseconds, bool allScores) {
+              std::uint64_t nodesPerDepth, int milliseconds, bool allScores, bool prune) {
     const auto deadline = milliseconds > 0 ? Clock::now() + std::chrono::milliseconds(milliseconds)
                                            : Clock::time_point::max();
     auto moves = getLegalMoves(game, die);
@@ -300,7 +463,7 @@ Result search(const GameState& game, int die, Table& table, int maxDepth,
     int side = game.currentSide == BLUE;
     Result result;
     result.moves.resize(moves.size());
-    Solver solver{table, deadline, std::vector<Entry>(1 << 16)};
+    Solver solver{table, deadline, std::vector<Entry>(1 << 16), prune};
     Units guaranteed = 0;
     for (int h = 0; h <= maxDepth; ++h) {
         solver.left = nodesPerDepth;
@@ -330,6 +493,7 @@ Result search(const GameState& game, int die, Table& table, int maxDepth,
             std::all_of(result.moves.begin(), result.moves.end(),
                         [](Bounds b) { return b.low == b.high; })) break;
     }
+    result.cuts = solver.cuts;
     return result;
 }
 

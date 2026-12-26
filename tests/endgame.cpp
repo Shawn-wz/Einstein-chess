@@ -20,8 +20,16 @@ std::string decimal(Units n) {
 
 // Read proof/sample.txt and write one row of certified bounds per legal move.
 int main(int argc, char** argv) {
+    bool four = false, prune = false;
+    while (argc > 1) {
+        std::string option(argv[argc - 1]);
+        if (option == "--four") four = true;
+        else if (option == "--prune") prune = true;
+        else break;
+        --argc;
+    }
     if (argc != 7 && argc != 9) {
-        std::cerr << "Usage: endgame input.txt output.csv depth nodes ms all|choice|hybrid [weights proofMs]\n";
+        std::cerr << "Usage: endgame input.txt output.csv depth nodes ms all|choice|hybrid [weights proofMs] [--four] [--prune]\n";
         return 1;
     }
     std::ifstream in(argv[1]);
@@ -41,12 +49,13 @@ int main(int argc, char** argv) {
     }
     Table table;
     auto start = std::chrono::steady_clock::now();
-    auto count = table.build();
-    std::cerr << count << " canonical positions in "
+    auto count = four ? table.buildFour() : table.build();
+    std::cerr << count << " canonical positions at table level " << table.limit()
+              << " (four-piece array " << table.fourBytes() << " bytes) in "
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
               << " s\n";
     if (net) out << "id,ply,move,proven,eliminated,us\n";
-    else out << "id,ply,move,lower,upper,denom,proven,depth,nodes,us\n";
+    else out << "id,ply,move,lower,upper,denom,proven,depth,nodes,us,cuts\n";
     std::string id, group;
     int ply, side, die, ignored;
     while (in >> id) {
@@ -69,7 +78,7 @@ int main(int argc, char** argv) {
         auto moves = getLegalMoves(game, die);
         start = std::chrono::steady_clock::now();
         if (net) {
-            auto selected = chooseHybrid(game, die, table, *net, ms, proofMs);
+            auto selected = chooseHybrid(game, die, table, *net, ms, proofMs, prune);
             auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - start).count();
             auto [a,b] = selected.move;
@@ -77,7 +86,7 @@ int main(int argc, char** argv) {
                 << selected.proven << ',' << selected.eliminated << ',' << elapsed << '\n';
             continue;
         }
-        auto result = search(game, die, table, depth, nodes, ms, mode == "all");
+        auto result = search(game, die, table, depth, nodes, ms, mode == "all", prune);
         auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - start).count();
         for (int i = 0; i < static_cast<int>(moves.size()); ++i) {
@@ -86,7 +95,7 @@ int main(int argc, char** argv) {
             out << id << ',' << ply << ',' << a.row << a.col << b.row << b.col << ','
                 << decimal(v.low) << ',' << decimal(v.high) << ',' << decimal(SCALE) << ','
                 << (result.proven == i) << ',' << result.depth << ',' << result.nodes
-                << ',' << elapsed << '\n';
+                << ',' << elapsed << ',' << result.cuts << '\n';
         }
     }
     out.flush();
