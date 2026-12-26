@@ -4,7 +4,7 @@
 #include "save.h"
 
 enum class GuiSaveAction { Load, Overwrite, Delete };
-enum class SaveScreenResult { Stay, Back, Loaded, ViewResult, Replay };
+enum class SaveScreenResult { Stay, Back, Loaded, ViewResult, Replay, Saved };
 
 // Keep the visible save page, selected slot, and its loaded preview.
 struct SaveScreen {
@@ -16,6 +16,10 @@ struct SaveScreen {
     std::string message;
 };
 
+// Read the slot number from a path like save/save12.txt.
+// Return std::nullopt when the file name does not follow the numbered save pattern.
+std::optional<int> saveNumberFromPath(const std::filesystem::path& path);
+
 // Open or refresh the save browser by reading the numbered files from save/.
 // Reset the view, then select and preview preferredNumber if it is listed.
 void openSaveScreen(SaveScreen& screen, std::optional<int> preferredNumber = std::nullopt);
@@ -25,6 +29,7 @@ void openSaveScreen(SaveScreen& screen, std::optional<int> preferredNumber = std
 // replace game and sourceNumber and return Loaded. On a finished load, keep the
 // active game and return ViewResult with the loaded game in screen.preview.
 // Return Replay with the selected file in screen.preview and keep the active game.
+// Update sourceNumber after a successful save of the active game and return Saved.
 // Clear sourceNumber if its file is deleted. Return Back for Back, or Stay otherwise.
 SaveScreenResult clickSaveScreen(SaveScreen& screen, Vector2 mouse,
                                  std::optional<LocalGame>& game,

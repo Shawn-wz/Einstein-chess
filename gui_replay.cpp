@@ -1,4 +1,5 @@
 #include "gui_replay.h"
+#include "gui_audio.h"
 
 #include <algorithm>
 #include <cmath>
@@ -43,13 +44,26 @@ void updateVariation(Replay& r, Vector2 mouse, bool click) {
     auto& pos = r.variation.back();
     if (IsKeyPressed(KEY_ESCAPE) ||
         (click && (CheckCollisionPointRec(mouse, LEAVE) || CheckCollisionPointRec(mouse, BACK)))) {
+        audio::play(Cue::Click);
         r.variation.clear();
         r.selected.reset();
         r.hint.reset();
         return;
     }
+    constexpr int digitKeys[] = {KEY_ONE, KEY_TWO, KEY_THREE, KEY_FOUR, KEY_FIVE, KEY_SIX};
+    if (!hasWon(pos.state)) {
+        for (int n = 0; n < 6; ++n)
+            if (IsKeyPressed(digitKeys[n])) {
+                pos.die = n + 1;
+                r.selected.reset();
+                r.hint.reset();
+                audio::play(Cue::Click);
+                return;
+            }
+    }
     if (!click) return;
     if (CheckCollisionPointRec(mouse, BACK_ONE) && r.variation.size() > 1) {
+        audio::play(Cue::Click);
         r.variation.pop_back();
         r.selected.reset();
         r.hint.reset();
@@ -58,6 +72,7 @@ void updateVariation(Replay& r, Vector2 mouse, bool click) {
     if (hasWon(pos.state)) return;
     for (int n = 1; n <= 6; ++n)
         if (CheckCollisionPointRec(mouse, dieBounds(n))) {
+            audio::play(Cue::Click);
             pos.die = n;
             r.selected.reset();
             r.hint.reset();
@@ -65,6 +80,7 @@ void updateVariation(Replay& r, Vector2 mouse, bool click) {
         }
     const auto moves = getLegalMoves(pos.state, pos.die);
     if (CheckCollisionPointRec(mouse, SUGGEST)) {
+        audio::play(Cue::Click);
         r.hint = chooseLocalMove(pos.state, moves);
         r.selected = r.hint->from;
     }
@@ -72,8 +88,11 @@ void updateVariation(Replay& r, Vector2 mouse, bool click) {
         for (const auto& m : moves)
             if (r.selected && sameSquare(m.from, *r.selected) && sameSquare(m.to, *square)) {
                 auto next = pos.state;
+                const bool captured = next.board[m.to.row][m.to.col] != 0;
                 applyMove(next, m);
-                if (!hasWon(next)) next.currentSide *= -1;
+                const bool won = hasWon(next);
+                if (!won) next.currentSide *= -1;
+                audio::play(won ? Cue::Win : captured ? Cue::Capture : Cue::Move);
                 r.variation.push_back({std::move(next), 1});
                 r.selected.reset();
                 r.hint.reset();
@@ -83,6 +102,7 @@ void updateVariation(Replay& r, Vector2 mouse, bool click) {
         r.hint.reset();
         for (auto m : moves)
             if (sameSquare(m.from, *square)) r.selected = m.from;
+        if (r.selected) audio::play(Cue::Select);
     }
 }
 
@@ -100,7 +120,7 @@ void drawVariation(const Replay& r) {
     label(TextFormat("%s%s", sideName(pos.state.currentSide),
                      over ? tr(" wins", "获胜") : tr(" to move", "走棋")),
           PANEL, 191, 39);
-    label(tr("Choose a roll", "选择模拟骰点"), PANEL, 274, 22);
+    label(tr("Choose a roll    [1-6]", "选择模拟骰点    [1-6]"), PANEL, 274, 22);
     for (int n = 1; n <= 6; ++n)
         drawButton(dieBounds(n), TextFormat("%d", n), !over, n == pos.die ? GREEN : SOFT);
     label(tr("Try either side without changing the game.", "可替双方选点和走棋，原棋局保持不变。"), PANEL, 398,
@@ -124,18 +144,50 @@ void drawGraph(const Replay& r, const LocalGame& game) {
     };
     double range = 5;
     for (int i = 0; i <= count; ++i) range = std::max(range, std::abs(scoreAt(i)));
+    range = std::ceil(range);
     label(TextFormat(tr("Red %+.2f", "红方 %+.2f"), scoreAt(r.step)), PANEL + 224, 109, 21, MUTED);
     auto point = [&](int step) {
         return Vector2{GRAPH.x + step * GRAPH.width / count, middle - float(scoreAt(step) / range) * 39};
     };
+    // Fill each segment back to the zero line with the leading side's color.
     for (int i = 1; i <= count; ++i) {
-        Vector2 p = point(i);
+        const Vector2 a = point(i - 1), b = point(i);
+        const Color tone = (scoreAt(i - 1) + scoreAt(i)) >= 0 ? RED_PIECE : BLUE_PIECE;
+        Vector2 area[] = {{a.x, middle}, {a.x, a.y}, {b.x, b.y}, {b.x, middle}};
+        fillPolygon(area, 4, Fade(tone, .16f));
+    }
+    for (int i = 0; i <= count; ++i) {
+        const float x = GRAPH.x + i * GRAPH.width / count;
+        DrawLineEx({x, GRAPH.y + GRAPH.height - 4}, {x, GRAPH.y + GRAPH.height - 1}, 1, Fade(MUTED, .35f));
+    }
+    label(TextFormat("+%.1f", range), int(GRAPH.x) + 7, int(GRAPH.y) + 4, 14, Fade(MUTED, .8f));
+    label(TextFormat("-%.1f", range), int(GRAPH.x) + 7, int(GRAPH.y + GRAPH.height) - 18, 14, Fade(MUTED, .8f));
+    for (int i = 1; i <= count; ++i) {
+        const Vector2 p = point(i);
         DrawLineEx(point(i - 1), p, 2.5f, p.y < middle ? RED_PIECE : BLUE_PIECE);
-        if (r.analysis[i - 1].loss() >= MISTAKE) DrawCircleV(p, 4, GOLD);
+        if (r.analysis[i - 1].loss() >= MISTAKE) {
+            DrawCircleV(p, 5.5f, Fade(AMBER, .3f));
+            DrawCircleV(p, 3.4f, AMBER);
+        }
     }
     Vector2 p = point(r.step);
     DrawLineEx({p.x, GRAPH.y}, {p.x, GRAPH.y + GRAPH.height}, 2, GREEN);
     DrawCircleV(p, 6, GREEN);
+
+    // Hovering previews the move under the pointer; clicking seeks to the same step.
+    const Vector2 mouse = uiMouse();
+    if (CheckCollisionPointRec(mouse, GRAPH)) {
+        SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+        const int hover = std::clamp(int(std::lround(count * (mouse.x - GRAPH.x) / GRAPH.width)), 0, count);
+        const Vector2 hp = point(hover);
+        DrawLineEx({hp.x, GRAPH.y}, {hp.x, GRAPH.y + GRAPH.height}, 1.4f, Fade(INK, .5f));
+        DrawCircleV(hp, 4, INK);
+        const char* tip = hover
+            ? TextFormat(tr("Move %d   %s   %+.2f", "第%d手   %s   %+.2f"), hover,
+                         sideName(game.history[hover - 1].before.currentSide), scoreAt(hover))
+            : TextFormat(tr("Start   %+.2f", "开局   %+.2f"), scoreAt(0));
+        drawRightText(tip, int(GRAPH.x + GRAPH.width) - 7, int(GRAPH.y) + 4, 15, INK);
+    }
 }
 } // namespace
 
@@ -154,6 +206,7 @@ bool updateReplay(Replay& r, const LocalGame& game, Vector2 mouse, bool click) {
     }
     if (hit(BACK) || IsKeyPressed(KEY_ESCAPE)) return true;
     if (hit(BRANCH)) {
+        audio::play(Cue::Click);
         startVariation(r, game);
         return false;
     }
@@ -167,22 +220,29 @@ bool updateReplay(Replay& r, const LocalGame& game, Vector2 mouse, bool click) {
     }
     if (hit(PREV) || IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_HOME)) {
         r.playing = false;
+        const int before = r.step;
         seek(r, IsKeyPressed(KEY_HOME) ? 0 : r.step - 1, count);
+        if (r.step != before) audio::play(Cue::Click);
     }
     if (hit(NEXT) || IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_END)) {
         r.playing = false;
+        const int before = r.step;
         seek(r, IsKeyPressed(KEY_END) ? count : r.step + 1, count);
+        if (r.step != before) audio::play(Cue::Click);
     }
     if (hit(SPEED)) {
+        audio::play(Cue::Click);
         r.speed = (r.speed + 1) % 4;
         r.nextAt = GetTime() + 1 / SPEEDS[r.speed];
     }
     if (count && (hit(PLAY) || IsKeyPressed(KEY_SPACE))) {
+        audio::play(Cue::Click);
         if (r.step == count) seek(r, 0, count);
         r.playing = !r.playing;
         r.nextAt = GetTime() + 1 / SPEEDS[r.speed];
     }
     if (r.step && (hit(BEST) || hit(ACTUAL))) {
+        audio::play(Cue::Click);
         r.showBest = hit(BEST);
         r.playing = false;
     }
@@ -191,6 +251,7 @@ bool updateReplay(Replay& r, const LocalGame& game, Vector2 mouse, bool click) {
         r.firstRow = std::clamp(r.firstRow + (wheel > 0 ? -1 : 1), 0, std::max(0, count - ROWS));
     for (int j = 0; j < ROWS && j + r.firstRow < count; ++j) {
         if (hit(rowBounds(j))) {
+            audio::play(Cue::Click);
             r.playing = false;
             seek(r, r.firstRow + j + 1, count);
             break;
@@ -241,9 +302,9 @@ void drawReplay(const Replay& r, const LocalGame& game) {
                          sideName(turn.before.currentSide), turn.die, a.expected),
               PANEL, 381, 20, MUTED);
         const double luck = std::abs(a.luck()) < .005 ? 0 : a.luck();
-        label(TextFormat(tr("Luck %+.2f", "运气 %+.2f"), luck), PANEL, 415, 23, luck >= 0 ? GREEN : GOLD);
+        label(TextFormat(tr("Luck %+.2f", "运气 %+.2f"), luck), PANEL, 415, 23, luck >= 0 ? GREEN : AMBER);
         label(TextFormat(tr("Loss %.2f", "决策损失 %.2f"), a.loss()), PANEL + 184, 415, 23,
-              a.loss() >= MISTAKE ? GOLD : INK);
+              a.loss() >= MISTAKE ? AMBER : INK);
     } else {
         label(count ? tr("Game totals", "全局累计") : tr("No moves yet", "还没有走棋记录"), PANEL, 280, 23);
         if (count) {
@@ -265,20 +326,24 @@ void drawReplay(const Replay& r, const LocalGame& game) {
         label(tr("Loss = best score − actual score", "决策损失 = 推荐评分 - 实战评分"), PANEL, 410, 19, MUTED);
     }
     label(tr("Moves", "棋谱"), PANEL, 458, 22);
-    label(tr("Gold marks losses of 5 or more", "金点标记损失达到 5 分的手"), PANEL + 106, 459, 18, GOLD);
+    label(tr("Amber marks losses of 5 or more", "橙点标记损失达到 5 分的手"), PANEL + 106, 459, 18, AMBER);
     for (int j = 0; j < ROWS && j + r.firstRow < count; ++j) {
         const int index = r.firstRow + j;
         const auto& t = game.history[index];
         const auto row = rowBounds(j);
-        if (index + 1 == r.step || CheckCollisionPointRec(uiMouse(), row)) box(row, TINT);
+        const bool hovered = CheckCollisionPointRec(uiMouse(), row);
+        if (hovered) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+        if (index + 1 == r.step || hovered) box(row, TINT);
         int y = int(row.y) + 7;
         label(TextFormat("%02d", index + 1), PANEL + 7, y, 19, MUTED);
         label(sideName(t.before.currentSide), PANEL + 46, y, 19,
               t.before.currentSide == RED ? RED_PIECE : BLUE_PIECE);
         label(TextFormat(tr("Roll %d", "骰 %d"), t.die), PANEL + 105, y, 19);
         label(moveText(t.move), PANEL + 174, y, 19);
-        if (r.analysis[index].loss() >= MISTAKE) DrawCircle(PANEL + 363, y + 10, 5, GOLD);
+        if (r.analysis[index].loss() >= MISTAKE) DrawCircle(PANEL + 363, y + 10, 5, AMBER);
     }
+    if (CheckCollisionPointRec(uiMouse(), {TRACK.x - 10, TRACK.y, TRACK.width + 20, TRACK.height}))
+        SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
     const float x = TRACK.x + (count ? TRACK.width * r.step / count : 0);
     DrawRectangle(76, 705, 520, 7, EDGE);
     DrawRectangle(76, 705, int(x) - 76, 7, GREEN);

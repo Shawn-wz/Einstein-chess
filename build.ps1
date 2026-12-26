@@ -21,8 +21,8 @@ if (($toolCount + [int][bool]$Gui) -gt 1) {
 $program = 'Einstein-chess'
 if ($Gui) {
     $sources = @('gui_main.cpp', 'gui_board.cpp', 'gui_crystal.cpp', 'gui_saves.cpp', 'gui_replay.cpp',
-                 'gui_analysis.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp', 'save.cpp',
-                 'network.cpp', 'value.cpp', 'value-search.cpp')
+                 'gui_analysis.cpp', 'gui_audio.cpp', 'gui_help.cpp', 'local_game.cpp', 'game.cpp', 'ai.cpp',
+                 'save.cpp', 'network.cpp', 'value.cpp', 'value-search.cpp')
     $buildDir = Join-Path $buildDir 'gui'
 } elseif ($Match) {
     $program = 'Einstein-match'

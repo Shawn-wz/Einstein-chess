@@ -1,15 +1,31 @@
+#include "gui_analysis.h"
+#include "gui_audio.h"
+#include "gui_help.h"
 #include "gui_replay.h"
 #include "gui_crystal.h"
 #include "gui_saves.h"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <string>
+
+// GLFW is linked with raylib. Take over the window close callback so a close
+// request can open the quit prompt and be cleared again when the prompt is cancelled.
+extern "C" void* glfwGetCurrentContext(void);
+extern "C" void glfwSetWindowShouldClose(void* window, int value);
+extern "C" void* glfwSetWindowCloseCallback(void* window, void (*callback)(void*));
 
 namespace {
+bool closeRequested = false;
+void onWindowClose(void*) { closeRequested = true; }
+
 constexpr Rectangle NEW_GAME{666, 286, 380, 63}, CONTINUE_GAME{666, 364, 380, 63},
-    SAVE_FILES{666, 442, 380, 63}, EXIT_GAME{666, 520, 380, 63};
+    SAVE_FILES{666, 442, 380, 63}, EXIT_GAME{666, 520, 380, 63}, HELP_MENU{666, 601, 380, 52},
+    MENU_SOUND{822, 20, 44, 44};
 constexpr Rectangle PLAY_RED{666, 163, 182, 48}, PLAY_BLUE{864, 163, 182, 48}, START{666, 628, 380, 58},
     SHUFFLE{412, 686, 184, 46};
 constexpr Rectangle MODEL{666, 433, 380, 44}, DEPTH_DOWN{876, 489, 48, 43}, DEPTH_UP{998, 489, 48, 43},
@@ -17,6 +33,9 @@ constexpr Rectangle MODEL{666, 433, 380, 44}, DEPTH_DOWN{876, 489, 48, 43}, DEPT
 constexpr Rectangle SAVES{808, 20, 106, 44}, REPLAY{684, 20, 106, 44};
 constexpr Rectangle GAME_TAB{666, 226, 102, 54}, ANALYSIS_TAB{788, 226, 139, 54}, ROLL{666, 532, 380, 57},
     HINT{666, 622, 180, 57}, UNDO{862, 622, 184, 57};
+constexpr Rectangle CONFIRM_CARD{250, 226, 600, 308}, CONFIRM_SAVE{276, 458, 176, 52},
+    CONFIRM_DISCARD{470, 458, 176, 52}, CONFIRM_CANCEL{664, 458, 160, 52};
+constexpr char SETTINGS_PATH[] = "save/gui-settings.txt";
 constexpr OpeningOrder DEFAULT_OPENING{1, 2, 3, 4, 5, 6};
 const char* levelName(int i) {
     constexpr const char* en[] = {"Beginner", "Easy", "Normal", "Hard", "Master", "Custom"};
@@ -39,13 +58,14 @@ constexpr Rectangle LANGUAGE{878, 20, 168, 44};
 Rectangle levelRect(int i) { return {666.f + (i % 3) * 130, 293.f + (i / 3) * 59, 120, 49}; }
 Rectangle optionRect(int i) { return {666, 337.f + i * 48, 380, 44}; }
 
-enum class Page { Menu, Opening, Game, Saves, SavedResult, Replay };
+enum class Page { Menu, Opening, Game, Saves, SavedResult, Replay, Help };
+enum class Confirm { None, Quit, NewGame };
 struct GuiState {
     Page page = Page::Menu;
     std::optional<LocalGame> game;
     std::optional<int> sourceSave;
     SaveScreen saves;
-    Page returnFromSaves = Page::Menu, returnFromReplay = Page::Game;
+    Page returnFromSaves = Page::Menu, returnFromReplay = Page::Game, returnFromHelp = Page::Menu;
     Replay replay;
     int openingSide = RED;
     OpeningOrder opening = DEFAULT_OPENING;
@@ -59,8 +79,59 @@ struct GuiState {
     std::optional<ValueNetwork> network;
     std::future<LocalGame> reply;
     bool discardReply = false;
+    bool dirty = false;
+    Confirm confirm = Confirm::None;
+    std::string confirmError;
     bool quit = false;
 };
+
+// Parse a decimal integer setting and return fallback for malformed text.
+int settingNumber(const std::string& value, int fallback) {
+    int result = 0;
+    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
+    return parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size() ? result : fallback;
+}
+
+// Read saved preferences from save/gui-settings.txt; missing keys keep their defaults.
+void loadSettings(GuiState& gui) {
+    std::ifstream input(SETTINGS_PATH);
+    std::string line;
+    while (std::getline(input, line)) {
+        const auto split = line.find('=');
+        if (split == std::string::npos) continue;
+        const std::string key = line.substr(0, split), value = line.substr(split + 1);
+        if (key == "language") {
+            setChinese(value == "zh");
+        } else if (key == "sound") {
+            audio::setMuted(value == "off");
+        } else if (key == "level") {
+            const int level = settingNumber(value, -1);
+            if (level >= 0 && level <= int(Level::Custom)) gui.settings.level = Level(level);
+        } else if (key == "neural") {
+            gui.settings.neural = value == "1";
+        } else if (key == "depth") {
+            gui.settings.depth = std::clamp(settingNumber(value, gui.settings.depth), 1, 12);
+        } else if (key == "ms") {
+            gui.settings.milliseconds =
+                std::clamp(settingNumber(value, gui.settings.milliseconds), 10, 500);
+        }
+    }
+}
+
+// Write the language, sound, and computer preferences to save/gui-settings.txt.
+void saveSettings(const GuiState& gui) {
+    std::error_code error;
+    std::filesystem::create_directory("save", error);
+    std::ofstream output(SETTINGS_PATH);
+    if (!output) return;
+    const auto& cfg = gui.settings;
+    output << "language=" << (isChinese() ? "zh" : "en") << '\n'
+           << "sound=" << (audio::muted() ? "off" : "on") << '\n'
+           << "level=" << int(cfg.level) << '\n'
+           << "neural=" << (cfg.neural ? 1 : 0) << '\n'
+           << "depth=" << cfg.depth << '\n'
+           << "ms=" << cfg.milliseconds << '\n';
+}
 
 Board openingBoard(const GuiState& gui) {
     Board board{};
@@ -101,27 +172,149 @@ void showReplay(GuiState& gui) {
     gui.page = Page::Replay;
 }
 
+// Enter the setup page for a fresh game with the default opening.
+void openOpening(GuiState& gui) {
+    gui.page = Page::Opening;
+    gui.selected.reset();
+    gui.opening = DEFAULT_OPENING;
+}
+
+// Save the active game to its source slot, or to a new slot when it has none.
+// Clear the unsaved flag and remember a new slot. Return false if writing fails.
+bool saveCurrentGame(GuiState& gui) {
+    if (!gui.game) return false;
+    if (gui.sourceSave) {
+        if (!overwriteSave(*gui.game, *gui.sourceSave)) return false;
+    } else {
+        const auto path = saveGame(*gui.game);
+        if (!path) return false;
+        if (const auto saved = saveNumberFromPath(*path)) gui.sourceSave = saved;
+    }
+    gui.dirty = false;
+    return true;
+}
+
+// Quit directly when there is nothing unsaved; otherwise open the confirmation dialog.
+void requestQuit(GuiState& gui) {
+    if (gui.game && gui.dirty) {
+        gui.confirm = Confirm::Quit;
+        gui.confirmError.clear();
+    } else {
+        gui.quit = true;
+    }
+}
+
+// Flip the sound preference and save it; unmuting plays a click as feedback.
+void toggleSound(GuiState& gui) {
+    const bool turningOn = audio::muted();
+    audio::setMuted(!turningOn);
+    if (turningOn) audio::play(Cue::Click);
+    saveSettings(gui);
+}
+
+// Answer the unsaved-progress dialog with save, discard, or cancel.
+void clickConfirm(GuiState& gui, Vector2 mouse) {
+    auto hit = [&](Rectangle rect) { return CheckCollisionPointRec(mouse, rect); };
+    if (hit(CONFIRM_CANCEL)) {
+        audio::play(Cue::Click);
+        gui.confirm = Confirm::None;
+        gui.confirmError.clear();
+    } else if (hit(CONFIRM_SAVE)) {
+        audio::play(Cue::Click);
+        if (!saveCurrentGame(gui)) {
+            gui.confirmError = tr("Could not save the game.", "无法保存当前对局。");
+            return;
+        }
+        const Confirm action = gui.confirm;
+        gui.confirm = Confirm::None;
+        if (action == Confirm::Quit) gui.quit = true;
+        else openOpening(gui);
+    } else if (hit(CONFIRM_DISCARD)) {
+        audio::play(Cue::Click);
+        const Confirm action = gui.confirm;
+        gui.confirm = Confirm::None;
+        if (action == Confirm::Quit) gui.quit = true;
+        else openOpening(gui);
+    }
+}
+
+// Compute the move analysis for the pending player roll and preview one row.
+void openAnalysis(GuiState& gui, bool tab) {
+    auto& game = *gui.game;
+    if (!gui.analysis) gui.analysis = analyzeMoves(game.state, game.die);
+    gui.analyzing = tab;
+    gui.hint = gui.analysis->ranked.front().result.move;
+    gui.selected = gui.hint->from;
+}
+
+// Toggle the analysis tab for the current roll when the player can move.
+void toggleAnalysis(GuiState& gui) {
+    const auto& game = *gui.game;
+    if (hasWon(game.state) || game.state.currentSide != game.state.playerSide || !game.die) return;
+    audio::play(Cue::Click);
+    if (gui.analyzing) gui.analyzing = false;
+    else openAnalysis(gui, true);
+}
+
+// Preview ranked candidate number n (zero-based) of the open move analysis.
+void selectAnalysisRow(GuiState& gui, int n) {
+    if (!gui.analysis || n < 0 || n >= int(gui.analysis->ranked.size())) return;
+    gui.hint = gui.analysis->ranked[n].result.move;
+    gui.selected = gui.hint->from;
+    audio::play(Cue::Select);
+}
+
+// Map number keys 1 to 6 to analysis rows.
+void selectAnalysisKey(GuiState& gui) {
+    constexpr int digitKeys[] = {KEY_ONE, KEY_TWO, KEY_THREE, KEY_FOUR, KEY_FIVE, KEY_SIX};
+    for (int n = 0; n < 6; ++n)
+        if (IsKeyPressed(digitKeys[n])) selectAnalysisRow(gui, n);
+}
+
 void clickOpening(GuiState& gui, Vector2 mouse) {
     auto hit = [&](Rectangle rect) { return CheckCollisionPointRec(mouse, rect); };
     auto& settings = gui.settings;
     auto& opening = gui.opening;
     if (hit(BACK)) {
+        audio::play(Cue::Click);
         gui.page = Page::Menu;
         return;
     }
     if (hit(PLAY_RED) || hit(PLAY_BLUE)) {
+        audio::play(Cue::Select);
         gui.openingSide = hit(PLAY_RED) ? RED : BLUE;
         gui.selected.reset();
     }
+    bool settingsChanged = false;
     for (int i = 0; i < 6; ++i)
-        if (hit(levelRect(i)) && (gui.network || Level(i) != Level::Master)) settings.level = Level(i);
+        if (hit(levelRect(i)) && (gui.network || Level(i) != Level::Master) && settings.level != Level(i)) {
+            settings.level = Level(i);
+            settingsChanged = true;
+            audio::play(Cue::Click);
+        }
     if (settings.level == Level::Custom) {
-        if (hit(MODEL) && gui.network) settings.neural = !settings.neural;
-        settings.depth = std::clamp(settings.depth + hit(DEPTH_UP) - hit(DEPTH_DOWN), 1, 12);
-        settings.milliseconds =
+        if (hit(MODEL) && gui.network) {
+            settings.neural = !settings.neural;
+            settingsChanged = true;
+            audio::play(Cue::Click);
+        }
+        const int depth = std::clamp(settings.depth + hit(DEPTH_UP) - hit(DEPTH_DOWN), 1, 12);
+        if (depth != settings.depth) {
+            settings.depth = depth;
+            settingsChanged = true;
+            audio::play(Cue::Click);
+        }
+        const int milliseconds =
             std::clamp(settings.milliseconds + 10 * (hit(TIME_UP) - hit(TIME_DOWN)), 10, 500);
+        if (milliseconds != settings.milliseconds) {
+            settings.milliseconds = milliseconds;
+            settingsChanged = true;
+            audio::play(Cue::Click);
+        }
     }
+    if (settingsChanged) saveSettings(gui);
     if (hit(SHUFFLE)) {
+        audio::play(Cue::Click);
         std::shuffle(opening.begin(), opening.end(), gui.setupRandom);
         gui.selected.reset();
     }
@@ -134,15 +327,20 @@ void clickOpening(GuiState& gui, Vector2 mouse) {
         auto index = position(*square);
         if (index == int(squares.size())) return;
         if (gui.selected) {
+            audio::play(Cue::Move);
             std::swap(opening[index], opening[position(*gui.selected)]);
             gui.selected.reset();
-        } else
+        } else {
+            audio::play(Cue::Select);
             gui.selected = square;
+        }
     }
     if (hit(START)) {
+        audio::play(Cue::Click);
         gui.game = createLocalGame(gui.openingSide, opening, std::mt19937{gui.setupRandom()});
         gui.game->computer = settings;
         gui.sourceSave.reset();
+        gui.dirty = false;
         resetTurn(gui);
         gui.page = Page::Game;
     }
@@ -155,16 +353,26 @@ void selectMove(GuiState& gui, Position square) {
     for (const auto& move : moves)
         if (gui.selected && sameSquare(move.from, *gui.selected) && sameSquare(move.to, square) &&
             playPlayerMove(game, move)) {
+            const bool captured = game.history.back().before.board[move.to.row][move.to.col] != 0;
+            const bool finished = hasWon(game.state);
+            gui.dirty = true;
+            audio::play(finished ? Cue::Win : captured ? Cue::Capture : Cue::Move);
             resetTurn(gui);
             crystal::animate(game.history.back().before.board, move);
             return;
         }
     gui.hint.reset();
-    if (gui.selected && sameSquare(*gui.selected, square))
+    if (gui.selected && sameSquare(*gui.selected, square)) {
+        audio::play(Cue::Click);
         gui.selected.reset();
-    else
-        for (auto m : moves)
-            if (sameSquare(m.from, square)) gui.selected = square;
+        return;
+    }
+    for (auto m : moves)
+        if (sameSquare(m.from, square)) {
+            audio::play(Cue::Select);
+            gui.selected = square;
+            return;
+        }
 }
 
 bool canUndo(const LocalGame& g) {
@@ -176,88 +384,135 @@ void clickGame(GuiState& gui, Vector2 mouse) {
     auto& g = *gui.game;
     auto hit = [&](Rectangle rect) { return CheckCollisionPointRec(mouse, rect); };
     if (hit(BACK)) {
+        audio::play(Cue::Click);
         gui.page = Page::Menu;
         return;
     }
     if (hit(SAVES)) {
+        audio::play(Cue::Click);
         showSaves(gui);
         return;
     }
     if (hit(REPLAY) || (hasWon(g.state) && hit(ROLL))) {
+        audio::play(Cue::Click);
         showReplay(gui);
         return;
     }
     if (hit(UNDO) && !gui.analyzing) {
-        if (undoLocalMove(g)) resetTurn(gui);
+        if (undoLocalMove(g)) {
+            audio::play(Cue::Undo);
+            gui.dirty = true;
+            resetTurn(gui);
+        }
         return;
     }
     if (hasWon(g.state) || g.state.currentSide != g.state.playerSide) return;
     if (!g.die) {
         if (hit(ROLL)) {
             rollLocalDie(g);
+            audio::play(Cue::Roll);
+            gui.dirty = true;
             resetTurn(gui);
         }
         return;
     }
     if (hit(GAME_TAB)) {
+        audio::play(Cue::Click);
         gui.analyzing = false;
         return;
     }
     if (hit(ANALYSIS_TAB) || (hit(HINT) && !gui.analyzing)) {
-        if (!gui.analysis) gui.analysis = analyzeMoves(g.state, g.die);
-        gui.analyzing = hit(ANALYSIS_TAB);
-        gui.hint = gui.analysis->ranked.front().result.move;
-        gui.selected = gui.hint->from;
+        audio::play(Cue::Click);
+        openAnalysis(gui, hit(ANALYSIS_TAB));
         return;
     }
     if (gui.analyzing) {
         const auto& rows = gui.analysis->ranked;
         for (int i = 0; i < int(rows.size()); ++i)
             if (hit(optionRect(i))) {
-                gui.hint = rows[i].result.move;
-                gui.selected = gui.hint->from;
+                selectAnalysisRow(gui, i);
+                break;
             }
     }
     if (auto square = squareAt(GAME_BOARD, g.state.board, mouse)) selectMove(gui, *square);
 }
 
 void handleClick(GuiState& gui, Vector2 mouse) {
+    if (gui.confirm != Confirm::None) {
+        clickConfirm(gui, mouse);
+        return;
+    }
     auto hit = [&](Rectangle rect) { return CheckCollisionPointRec(mouse, rect); };
     switch (gui.page) {
     case Page::Menu:
-        if (hit(LANGUAGE))
+        if (hit(LANGUAGE)) {
             setChinese(mouse.x >= LANGUAGE.x + LANGUAGE.width / 2 + 6);
-        else if (hit(NEW_GAME)) {
-            gui.page = Page::Opening;
-            gui.selected.reset();
-            gui.opening = DEFAULT_OPENING;
+            audio::play(Cue::Click);
+            saveSettings(gui);
+        } else if (hit(MENU_SOUND)) {
+            toggleSound(gui);
+        } else if (hit(HELP_MENU)) {
+            audio::play(Cue::Click);
+            gui.returnFromHelp = Page::Menu;
+            gui.page = Page::Help;
+        } else if (hit(NEW_GAME)) {
+            audio::play(Cue::Click);
+            if (gui.game && gui.dirty) {
+                gui.confirm = Confirm::NewGame;
+                gui.confirmError.clear();
+            } else {
+                openOpening(gui);
+            }
         } else if (hit(CONTINUE_GAME) && gui.game) {
+            audio::play(Cue::Click);
             gui.page = Page::Game;
             resetTurn(gui);
-        } else if (hit(SAVE_FILES))
+        } else if (hit(SAVE_FILES)) {
+            audio::play(Cue::Click);
             showSaves(gui);
-        else if (hit(EXIT_GAME))
-            gui.quit = true;
+        } else if (hit(EXIT_GAME)) {
+            audio::play(Cue::Click);
+            requestQuit(gui);
+        }
         break;
     case Page::Opening: clickOpening(gui, mouse); break;
     case Page::Game: clickGame(gui, mouse); break;
-    case Page::Saves:
+    case Page::Help:
+        switch (clickHelp(mouse)) {
+        case HelpResult::Back:
+            audio::play(Cue::Click);
+            gui.page = gui.returnFromHelp;
+            break;
+        case HelpResult::ToggledSound: toggleSound(gui); break;
+        case HelpResult::Stay: break;
+        }
+        break;
+    case Page::Saves: {
+        const auto previousSource = gui.sourceSave;
         switch (clickSaveScreen(gui.saves, mouse, gui.game, gui.sourceSave)) {
         case SaveScreenResult::Back: gui.page = gui.returnFromSaves; break;
         case SaveScreenResult::Loaded:
+            gui.dirty = false;
             resetTurn(gui);
             gui.page = Page::Game;
             break;
+        case SaveScreenResult::Saved: gui.dirty = false; break;
         case SaveScreenResult::ViewResult: gui.page = Page::SavedResult; break;
         case SaveScreenResult::Replay: showReplay(gui); break;
-        case SaveScreenResult::Stay: break;
+        case SaveScreenResult::Stay:
+            if (previousSource && !gui.sourceSave) gui.dirty = true;
+            break;
         }
         break;
+    }
     case Page::SavedResult:
-        if (hit(BACK))
+        if (hit(BACK)) {
+            audio::play(Cue::Click);
             gui.page = Page::Saves;
-        else if (hit(ROLL) || hit(REPLAY))
+        } else if (hit(ROLL) || hit(REPLAY)) {
+            audio::play(Cue::Click);
             showReplay(gui);
+        }
         break;
     case Page::Replay: break;
     }
@@ -271,6 +526,10 @@ void advanceComputer(GuiState& gui) {
             auto played = gui.reply.get();
             if (!gui.discardReply) {
                 game = std::move(played);
+                const auto& turn = game.history.back();
+                const bool captured = turn.before.board[turn.move.to.row][turn.move.to.col] != 0;
+                gui.dirty = true;
+                audio::play(hasWon(game.state) ? Cue::Lose : captured ? Cue::Capture : Cue::Move);
                 resetTurn(gui);
                 crystal::animate(game.history.back().before.board, game.history.back().move);
             }
@@ -278,7 +537,11 @@ void advanceComputer(GuiState& gui) {
         return;
     }
     if (game.state.currentSide == game.state.playerSide || hasWon(game.state)) return;
-    if (!game.die) rollLocalDie(game);
+    if (!game.die) {
+        rollLocalDie(game);
+        gui.dirty = true;
+        audio::play(Cue::Roll);
+    }
     if (GetTime() < gui.computerAt) return;
     gui.discardReply = false;
     const auto* network = gui.network ? &*gui.network : nullptr;
@@ -289,13 +552,34 @@ void advanceComputer(GuiState& gui) {
     });
 }
 
+// Draw the header speaker toggle shown on the menu page.
+void drawSoundButton(Rectangle r) {
+    const bool hover = CheckCollisionPointRec(uiMouse(), r);
+    if (hover) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+    const Color fill = hover ? ColorBrightness(SOFT, .12f) : SOFT;
+    box(r, ColorBrightness(fill, .13f), 8);
+    box({r.x + 1, r.y + 1, r.width - 2, r.height - 2}, fill, 7);
+    const float cx = r.x + r.width * .5f, cy = r.y + r.height * .5f;
+    const Color tone = audio::muted() ? MUTED : INK;
+    const Vector2 cone[] = {{cx - 11, cy - 4}, {cx - 6, cy - 4}, {cx + 1, cy - 10},
+                            {cx + 1, cy + 10}, {cx - 6, cy + 4}, {cx - 11, cy + 4}};
+    fillPolygon(cone, 6, tone);
+    if (audio::muted()) {
+        DrawLineEx({cx - 2, cy - 8}, {cx + 10, cy + 8}, 2.4f, MUTED);
+    } else {
+        DrawRing({cx + 1, cy}, 6.5f, 8.f, -52, 52, 14, tone);
+        DrawRing({cx + 1, cy}, 11.f, 12.5f, -52, 52, 16, tone);
+    }
+}
+
 void drawMenu(const GuiState& gui) {
     static const Board sample = createGame(RED, DEFAULT_OPENING, {4, 5, 6, 3, 2, 1}).board;
     drawBoard(GAME_BOARD, gui.game ? gui.game->state.board : sample);
     header(tr("Menu", "主菜单"));
     drawLanguageSwitch(LANGUAGE);
-    drawCenteredText(tr("Drag to rotate   ·   Scroll to zoom   ·   F11 full screen",
-                        "拖动旋转   /   滚轮缩放   /   F11 全屏"),
+    drawSoundButton(MENU_SOUND);
+    drawCenteredText(tr("Drag to rotate   ·   Scroll to zoom   ·   F11 full screen   ·   ? Help",
+                        "拖动旋转   /   滚轮缩放   /   F11 全屏   /   ? 帮助"),
                      336, 708, 19, MUTED);
     drawCenteredText(tr("Einstein Chess", "爱因斯坦棋"), 856, 172, 52, INK);
     drawCenteredText(
@@ -308,10 +592,18 @@ void drawMenu(const GuiState& gui) {
                gui.game.has_value(), TINT);
     drawButton(SAVE_FILES, tr("Saves & replays", "存档与复盘"), true, SOFT);
     drawButton(EXIT_GAME, tr("Quit", "退出"), true, SOFT);
+    drawButton(HELP_MENU, tr("How to play", "玩法与操作"), true, TINT);
 }
 
 void drawOpening(const GuiState& gui) {
     drawBoard(GAME_BOARD, openingBoard(gui), gui.selected);
+    if (auto square = squareAt(GAME_BOARD, openingBoard(gui), uiMouse())) {
+        for (const Position& spot : getOpeningSquares(gui.openingSide))
+            if (sameSquare(*square, spot)) {
+                SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+                break;
+            }
+    }
     header(tr("Game setup", "新对局  /  布阵"));
     drawButton(BACK, tr("Back", "返回"), true, SOFT);
     label(tr("Click two pieces to swap them.", "依次点击两枚棋子交换位置"), 76, 698, 21, MUTED);
@@ -322,13 +614,12 @@ void drawOpening(const GuiState& gui) {
     label(tr("Difficulty", "电脑难度"), PANEL, 245, 26);
     const auto& cfg = gui.settings;
     for (int i = 0; i < 6; ++i)
-        drawButton(levelRect(i), levelName(i), i != int(Level::Master) || bool(gui.network),
-                   i == int(cfg.level) ? GOLD : SOFT);
+        drawOption(levelRect(i), levelName(i), i == int(cfg.level), i != int(Level::Master) || bool(gui.network));
     if (cfg.level == Level::Custom) {
-        drawButton(MODEL,
+        drawOption(MODEL,
                    cfg.neural ? tr("Evaluation   ·   V5 value network", "评估模型   V5 价值网络")
                               : tr("Evaluation   ·   Heuristic", "评估模型   手工评估"),
-                   bool(gui.network), TINT);
+                   cfg.neural, bool(gui.network));
         label(tr("Search depth", "最大搜索深度"), PANEL, 499, 21);
         label(tr("Time limit (ms)", "时间上限 (ms)"), PANEL, 552, 21);
         drawButton(DEPTH_DOWN, "-", cfg.depth > 1, SOFT);
@@ -341,7 +632,7 @@ void drawOpening(const GuiState& gui) {
         label(description(cfg.level), PANEL, 442, 22, MUTED);
     if (!gui.network)
         label(tr("V5 unavailable. Using heuristic evaluation.", "未找到 V5 权重，仅使用手工评估"), PANEL, 594,
-              19, GOLD);
+              19, AMBER);
     drawButton(START, tr("Start game", "开始对局"));
 }
 
@@ -364,22 +655,37 @@ void drawAnalysis(const GuiState& gui, const GameState& state) {
     label(TextFormat(tr("Depth 3    ·    %.2f ms    ·    Score for %s", "搜索 3 层   %.2f ms   /   %s评分"),
                      a.milliseconds, sideName(state.currentSide)),
           PANEL, 298, 20, MUTED);
+    double scale = 1;
+    for (const auto& candidate : a.ranked)
+        scale = std::max(scale, std::abs(candidate.result.score));
     for (int i = 0; i < int(a.ranked.size()); ++i) {
         const auto& candidate = a.ranked[i];
         const auto& result = candidate.result;
         const auto m = result.move;
         const auto rect = optionRect(i);
-        bool active = gui.hint && sameSquare(gui.hint->from, m.from) && sameSquare(gui.hint->to, m.to);
-        box(rect, active ? TINT : CheckCollisionPointRec(uiMouse(), rect) ? SOFT : BACKGROUND);
+        const bool active = gui.hint && sameSquare(gui.hint->from, m.from) && sameSquare(gui.hint->to, m.to);
+        const bool hover = CheckCollisionPointRec(uiMouse(), rect);
+        if (hover) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+        box(rect, active ? TINT : hover ? SOFT : BACKGROUND);
         int y = int(rect.y) + 22;
         disc(PANEL + 24, y, 14, state.board[m.from.row][m.from.col]);
-        label(TextFormat("> (%d,%d)", m.to.col + 1, m.to.row + 1), PANEL + 50, y - 10, 21);
+        label(TextFormat("> (%d,%d)", m.to.col + 1, m.to.row + 1), PANEL + 46, y - 10, 21);
         if (result.winsImmediately)
-            label(tr("Win now", "立即获胜"), PANEL + 161, y - 10, 19, GREEN);
+            label(tr("Win now", "立即获胜"), PANEL + 130, y - 10, 19, GREEN);
         else if (candidate.losingRolls)
-            label(TextFormat(tr("Risk %d/6", "危险 %d/6"), candidate.losingRolls), PANEL + 161, y - 10, 19,
-                  GOLD);
-        label(TextFormat("%+.2f", result.score), PANEL + 285, y - 11, 21, INK);
+            label(TextFormat(tr("Risk %d/6", "危险 %d/6"), candidate.losingRolls), PANEL + 130, y - 10, 19,
+                  AMBER);
+        // Diverging bar around a shared zero line; positive favors the side to move.
+        const int zero = PANEL + 262, span = 38;
+        DrawLineEx({float(zero), rect.y + 13}, {float(zero), rect.y + 31}, 1.4f, Fade(MUTED, .55f));
+        const float length = float(span * std::clamp(std::abs(result.score) / scale, 0.0, 1.0));
+        if (result.score >= 0)
+            box({float(zero), rect.y + 18, length, 8}, Fade(GREEN, .9f), 3);
+        else
+            box({float(zero) - length, rect.y + 18, length, 8}, Fade(RED_PIECE, .9f), 3);
+        const Color tone = result.winsImmediately || result.score > 0 ? GREEN
+                           : result.score < 0 ? RED_PIECE : INK;
+        drawRightText(TextFormat("%+.2f", result.score), PANEL + 372, y - 11, 21, tone);
     }
     label(tr("Select a move to preview it on the board.", "点击行预览，在棋盘上落子"), PANEL, 645, 20, GREEN);
     label(tr("Risk shows how many rolls win for the AI.", "危险表示对手下一手可获胜的骰点占比"), PANEL, 682, 19,
@@ -407,7 +713,7 @@ void drawGame(const GuiState& gui, bool saved = false) {
         drawCenteredText(tr("Game over", "对局结束"), 336, 708, 23, GREEN);
     const bool missing = usesNetwork(game.computer) && !gui.network;
     if (missing)
-        label(tr("V5 unavailable. Using heuristics.", "V5 缺失，改用手工评估"), PANEL, 120, 20, GOLD);
+        label(tr("V5 unavailable. Using heuristics.", "V5 缺失，改用手工评估"), PANEL, 120, 20, AMBER);
     else
         label(TextFormat(tr("You play %s    ·    %s AI", "你执%s  /  电脑 · %s"), sideName(state.playerSide),
                          levelName(int(game.computer.level))),
@@ -419,7 +725,7 @@ void drawGame(const GuiState& gui, bool saved = false) {
         drawPieces(state, state.playerSide, 360);
         drawPieces(state, -state.playerSide, 425);
         drawButton(ROLL, tr("Review game", "查看复盘与分析"));
-        if (!saved) drawButton(UNDO, tr("Undo", "悔棋"), canUndo(game), TINT);
+        if (!saved) drawButton(UNDO, tr("Undo    [Ctrl+Z]", "悔棋 [Ctrl+Z]"), canUndo(game), TINT);
         return;
     }
     label(player ? tr("Your turn", "轮到你了") : tr("AI thinking", "电脑思考中"), PANEL, 156, 43);
@@ -429,6 +735,8 @@ void drawGame(const GuiState& gui, bool saved = false) {
     DrawRectangle(int(active.x), 276, int(active.width), 4, GREEN);
     drawCenteredText(tr("Play", "对弈"), 717, 251, 23, gui.analyzing ? MUTED : GREEN);
     drawCenteredText(tr("Analysis", "走法分析"), 857, 251, 23, gui.analyzing ? GREEN : ready ? MUTED : GRAY);
+    if (ready && (CheckCollisionPointRec(uiMouse(), GAME_TAB) || CheckCollisionPointRec(uiMouse(), ANALYSIS_TAB)))
+        SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
     if (gui.analyzing) {
         drawAnalysis(gui, state);
         return;
@@ -476,13 +784,37 @@ void drawGame(const GuiState& gui, bool saved = false) {
         label(tr("That piece is out. Play a nearby number.", "同号棋子已出局，改走最近的存活编号"), PANEL, 551,
               19, MUTED);
     drawButton(HINT, tr("Hint    [H]", "提示    [H]"), ready, ready ? GOLD : SOFT);
-    drawButton(UNDO, tr("Undo", "悔棋"), canUndo(game), TINT);
+    drawButton(UNDO, tr("Undo    [Ctrl+Z]", "悔棋 [Ctrl+Z]"), canUndo(game), TINT);
     drawCenteredText(tr("Drag to rotate   ·   Scroll to zoom   ·   F11 full screen",
                         "拖动旋转   /   滚轮缩放   /   F11 全屏"),
                      856, 713, 17, MUTED);
 }
 
+// Draw the unsaved-progress dialog over the current page.
+void drawConfirm(const GuiState& gui) {
+    const bool quit = gui.confirm == Confirm::Quit;
+    DrawRectangle(0, 0, WIDTH, HEIGHT, Fade(BACKGROUND, .78f));
+    box({CONFIRM_CARD.x - 2, CONFIRM_CARD.y - 2, CONFIRM_CARD.width + 4, CONFIRM_CARD.height + 4}, EDGE, 16);
+    box(CONFIRM_CARD, SOFT, 15);
+    drawCenteredText(quit ? tr("Quit the game?", "退出游戏？") : tr("Start a new game?", "开始新对局？"),
+                     550, 274, 34, INK);
+    drawCenteredText(tr("The current game has unsaved progress.", "当前对局有未保存的进度。"), 550, 330, 21,
+                     MUTED);
+    drawCenteredText(quit ? tr("Save it before quitting?", "退出前要保存吗？")
+                          : tr("Save it before starting another?", "开始新对局前要保存吗？"),
+                     550, 362, 21, MUTED);
+    if (!gui.confirmError.empty())
+        drawCenteredText(gui.confirmError.c_str(), 550, 410, 20, AMBER);
+    drawButton(CONFIRM_SAVE,
+               quit ? tr("Save and quit", "保存并退出") : tr("Save and continue", "保存并继续"), true, GOLD);
+    drawButton(CONFIRM_DISCARD,
+               quit ? tr("Quit anyway", "不保存退出") : tr("Discard and continue", "不保存并继续"), true,
+               DANGER);
+    drawButton(CONFIRM_CANCEL, tr("Cancel", "取消"), true, SOFT);
+}
+
 void drawPage(const GuiState& gui) {
+    SetMouseCursor(MOUSE_CURSOR_DEFAULT);
     switch (gui.page) {
     case Page::Menu: drawMenu(gui); break;
     case Page::Opening: drawOpening(gui); break;
@@ -490,26 +822,70 @@ void drawPage(const GuiState& gui) {
     case Page::Saves: drawSaveScreen(gui.saves, gui.game.has_value(), gui.sourceSave); break;
     case Page::SavedResult: drawGame(gui, true); break;
     case Page::Replay: drawReplay(gui.replay, replayedGame(gui)); break;
+    case Page::Help: drawHelp(); break;
     }
-    if (gui.page != Page::Saves) crystal::controls();
+    if (gui.page != Page::Saves && gui.page != Page::Help) crystal::controls();
+    if (gui.confirm != Confirm::None) drawConfirm(gui);
 }
 
 void update(GuiState& gui) {
     const auto mouse = uiMouse();
-    const bool click =
-        crystal::processInput(mouse, IsMouseButtonPressed(MOUSE_BUTTON_LEFT), gui.page != Page::Saves);
+    if (closeRequested) {
+        closeRequested = false;
+        if (void* window = glfwGetCurrentContext()) glfwSetWindowShouldClose(window, 0);
+        if (gui.confirm == Confirm::None) requestQuit(gui);
+    }
+    if (gui.confirm != Confirm::None) {
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            audio::play(Cue::Click);
+            gui.confirm = Confirm::None;
+            gui.confirmError.clear();
+        } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            handleClick(gui, mouse);
+        }
+        return;
+    }
     if (IsKeyPressed(KEY_F2)) {
         toggleLanguage();
         gui.saves.message.clear();
+        audio::play(Cue::Click);
+        saveSettings(gui);
     }
+    if (IsKeyPressed(KEY_M)) toggleSound(gui);
     if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
+    const bool helpKey = IsKeyPressed(KEY_F1) ||
+        (IsKeyPressed(KEY_SLASH) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)));
+    if (helpKey) {
+        if (gui.page == Page::Help) {
+            gui.page = gui.returnFromHelp;
+        } else {
+            gui.returnFromHelp = gui.page;
+            gui.page = Page::Help;
+        }
+        audio::play(Cue::Click);
+        return;
+    }
+    const bool click = crystal::processInput(mouse, IsMouseButtonPressed(MOUSE_BUTTON_LEFT),
+                                             gui.page != Page::Saves && gui.page != Page::Help);
+    if (gui.page == Page::Help) {
+        if (click) handleClick(gui, mouse);
+        else if (IsKeyPressed(KEY_ESCAPE)) {
+            audio::play(Cue::Click);
+            gui.page = gui.returnFromHelp;
+        }
+        return;
+    }
     if (gui.page == Page::Replay) {
-        if (updateReplay(gui.replay, replayedGame(gui), mouse, click)) gui.page = gui.returnFromReplay;
+        if (updateReplay(gui.replay, replayedGame(gui), mouse, click)) {
+            audio::play(Cue::Click);
+            gui.page = gui.returnFromReplay;
+        }
         return;
     }
     if (click)
         handleClick(gui, mouse);
     else if (IsKeyPressed(KEY_ESCAPE)) {
+        audio::play(Cue::Click);
         if (gui.page == Page::Saves) {
             if (gui.saves.confirmation)
                 gui.saves.confirmation.reset();
@@ -520,14 +896,20 @@ void update(GuiState& gui) {
         else if (gui.page == Page::Game && gui.analyzing)
             gui.analyzing = false;
         else if (gui.page == Page::Menu)
-            gui.quit = true;
+            requestQuit(gui);
         else
             gui.page = Page::Menu;
     } else if (gui.page == Page::Game) {
         if (IsKeyPressed(KEY_SPACE) && !hasWon(gui.game->state)) clickGame(gui, {ROLL.x, ROLL.y});
         if (IsKeyPressed(KEY_H) && !gui.analyzing) clickGame(gui, {HINT.x, HINT.y});
+        if (IsKeyPressed(KEY_A)) toggleAnalysis(gui);
+        if (gui.analyzing) selectAnalysisKey(gui);
         if (IsKeyPressed(KEY_Z) && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)))
-            if (undoLocalMove(*gui.game)) resetTurn(gui);
+            if (undoLocalMove(*gui.game)) {
+                audio::play(Cue::Undo);
+                gui.dirty = true;
+                resetTurn(gui);
+            }
     }
     if (gui.page == Page::Game) advanceComputer(gui);
 }
@@ -540,11 +922,14 @@ int main() {
     SetWindowMinSize(770, 532);
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
+    if (void* window = glfwGetCurrentContext()) glfwSetWindowCloseCallback(window, onWindowClose);
     initFonts();
+    audio::init();
     GuiState gui;
+    loadSettings(gui);
     std::ifstream weights(std::filesystem::path(GetApplicationDirectory()) / "value-distilled-v5.txt");
     if (weights) gui.network = readValueNetwork(weights);
-    while (!gui.quit && !WindowShouldClose()) {
+    while (!gui.quit) {
         update(gui);
         BeginDrawing();
         ClearBackground(BACKGROUND);
@@ -553,6 +938,8 @@ int main() {
         EndMode2D();
         EndDrawing();
     }
+    saveSettings(gui);
+    audio::shutdown();
     freeFonts();
     CloseWindow();
     return 0;

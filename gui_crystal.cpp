@@ -347,6 +347,9 @@ void draw(BoardLayout layout, const Board& board, const std::optional<Position>&
         if (previous && end(*previous)) next.marks[i] |= 1;
         if (marked && end(*marked)) next.marks[i] |= 2;
     }
+    // Status bits 5 to 7 mean the hovered tile is selectable or a legal destination.
+    if (hover && next.status[hover->row * BOARD_SIZE + hover->col] >= 5)
+        SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
     float t = 1;
     if (flight && previous && sameSquare(flight->move.from,previous->from) &&
         sameSquare(flight->move.to,previous->to))

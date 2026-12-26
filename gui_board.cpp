@@ -57,6 +57,7 @@ void warning(int x, int y) {
 const char* tr(const char* english, const char* zh) { return chinese ? zh : english; }
 void toggleLanguage() { chinese = !chinese; }
 void setChinese(bool enabled) { chinese = enabled; }
+bool isChinese() { return chinese; }
 
 void initFonts() {
     std::vector<int> ascii;
@@ -99,6 +100,23 @@ void label(const char* text, int x, int y, int size, Color color, bool numeric) 
              x >= PANEL ? PANEL + PANEL_WIDTH - x : 0);
 }
 
+float labelWidth(const char* text, int size, bool numeric) {
+    const bool heading = size >= 26;
+    const Font face = numeric ? latin.button : heading ? type().heading : type().body;
+    const float spacing = heading && chinese && !numeric ? 1.6f : 0.f;
+    const float height = size * (chinese && !numeric ? 1.f : heading ? 1.13f : 1.09f);
+    return MeasureTextEx(face, text, height, spacing).x;
+}
+
+void drawRightText(const char* text, int right, int y, int size, Color color, bool numeric) {
+    const bool heading = size >= 26;
+    const Font face = numeric ? latin.button : heading ? type().heading : type().body;
+    const float spacing = heading && chinese && !numeric ? 1.6f : 0.f;
+    const float height = size * (chinese && !numeric ? 1.f : heading ? 1.13f : 1.09f);
+    const float width = MeasureTextEx(face, text, height, spacing).x;
+    textLine(face, text, right - width, y + size * .5f, height, color, spacing);
+}
+
 void drawCenteredText(const char* text, int x, int y, int size, Color color, bool numeric) {
     const bool heading = size >= 26;
     const Font face = numeric ? latin.button : heading ? type().heading : type().body;
@@ -110,6 +128,7 @@ void drawCenteredText(const char* text, int x, int y, int size, Color color, boo
 void drawLanguageSwitch(Rectangle bounds) {
     const float cx = bounds.x + bounds.width / 2, cy = bounds.y + bounds.height / 2;
     const bool hover = CheckCollisionPointRec(uiMouse(), bounds);
+    if (hover) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
     const bool right = uiMouse().x >= cx + 6;
     textLine(latin.button, "English", cx - 38, cy, 20,
              !chinese          ? GOLD
@@ -123,8 +142,21 @@ void drawLanguageSwitch(Rectangle bounds) {
 void box(Rectangle r, Color c, float radius) {
     DrawRectangleRounded(r, std::min(1.f, 2 * radius / std::min(r.width, r.height)), 10, c);
 }
+void fillPolygon(const Vector2* points, int count, Color color) {
+    if (count < 3) return;
+    double twiceArea = 0;
+    for (int i = 0; i < count; ++i) {
+        const Vector2& a = points[i];
+        const Vector2& b = points[(i + 1) % count];
+        twiceArea += double(a.x) * b.y - double(b.x) * a.y;
+    }
+    std::vector<Vector2> ordered(points, points + count);
+    if (twiceArea > 0) std::reverse(ordered.begin(), ordered.end());
+    DrawTriangleFan(ordered.data(), count, color);
+}
 void drawButton(Rectangle r, const char* text, bool enabled, Color color) {
     const bool hover = enabled && CheckCollisionPointRec(uiMouse(), r);
+    if (hover) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
     const bool primary = ColorIsEqual(color, GOLD);
     Color fill = enabled ? color : Color{21, 32, 40, 255};
     if (hover) fill = ColorBrightness(fill, .12f);
@@ -134,7 +166,24 @@ void drawButton(Rectangle r, const char* text, bool enabled, Color color) {
         box({r.x + 4, r.y + 4, r.width - 8, r.height - 8}, {174, 134, 76, 255}, 5);
         box({r.x + 5, r.y + 5, r.width - 10, r.height - 10}, fill, 4);
     }
-    const bool light = fill.r * .3f + fill.g * .59f + fill.b * .11f > 144;
+    // Mid-bright fills such as coral and sky read better with dark lettering.
+    const bool light = fill.r * .3f + fill.g * .59f + fill.b * .11f > 110;
+    const float size = r.height < 46 ? 20 : 23;
+    textLine(type().button, text, r.x + r.width / 2, r.y + r.height / 2, chinese ? size * .91f : size,
+             !enabled ? Color{128, 145, 152, 255}
+             : light  ? BACKGROUND
+                      : INK,
+             chinese ? .8f : .18f, true, r.width - 16);
+}
+void drawOption(Rectangle r, const char* text, bool selected, bool enabled) {
+    const bool hover = enabled && CheckCollisionPointRec(uiMouse(), r);
+    if (hover) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+    Color fill = !enabled ? Color{21, 32, 40, 255} : selected ? TINT : SOFT;
+    if (hover) fill = ColorBrightness(fill, .12f);
+    box(r, enabled ? (selected ? GOLD : EDGE) : EDGE, 8);
+    const float inset = selected && enabled ? 2 : 1;
+    box({r.x + inset, r.y + inset, r.width - 2 * inset, r.height - 2 * inset}, fill, 7);
+    const bool light = fill.r * .3f + fill.g * .59f + fill.b * .11f > 110;
     const float size = r.height < 46 ? 20 : 23;
     textLine(type().button, text, r.x + r.width / 2, r.y + r.height / 2, chinese ? size * .91f : size,
              !enabled ? Color{128, 145, 152, 255}
@@ -270,6 +319,7 @@ void drawBoard(BoardLayout layout, const Board& board, const std::optional<Posit
                                     return sameSquare(*selected, m.from) && here(m.to);
                                 });
             const bool hovered = hover && here(*hover) && (target || eligible);
+            if (hovered) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
             DrawRectangle(x, y, s, s,
                           chosen || hovered ? Color{192, 216, 181, 255}
                           : (row + col) % 2 ? DARK
