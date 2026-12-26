@@ -16,6 +16,10 @@ namespace {
 // Search budget; package-botzone.ps1 replaces the default value when packaging.
 constexpr std::chrono::milliseconds SEARCH_TIME_LIMIT{50};
 
+// Fixed opening layout returned for layout requests; package-botzone.ps1 replaces it from -Layout.
+constexpr char OPENING_LAYOUT[] = "125634";
+static_assert(sizeof(OPENING_LAYOUT) - 1 == PIECES_PER_SIDE, "Opening layout must list six pieces");
+
 // Defined by package-botzone.ps1 from the exported text weights.
 const char* embeddedValueWeights();
 
@@ -100,9 +104,14 @@ int main() {
 
     const Json::Value& request = requests[responses.size()];
     if (request.isObject() && request["phase"] == "layout") {
-        // Place pieces 1 through 6 in the order of the judge's region.
+        // Return the fixed arrangement in the order of the judge's region.
         Json::Value layout(Json::arrayValue);
-        for (int piece = 1; piece <= 6; ++piece) {
+        for (int i = 0; i < PIECES_PER_SIDE; ++i) {
+            const int piece = OPENING_LAYOUT[i] - '0';
+            if (piece < 1 || piece > PIECES_PER_SIDE) {
+                std::cerr << "Invalid opening layout.\n";
+                return 1;
+            }
             layout.append(piece);
         }
 
