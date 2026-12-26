@@ -20,33 +20,43 @@ std::string decimal(Units n) {
 
 // Read proof/sample.txt and write one row of certified bounds per legal move.
 int main(int argc, char** argv) {
-    bool four = false, prune = false;
-    while (argc > 1) {
-        std::string option(argv[argc - 1]);
-        if (option == "--four") four = true;
-        else if (option == "--prune") prune = true;
-        else break;
-        --argc;
-    }
-    if (argc != 7 && argc != 9) {
-        std::cerr << "Usage: endgame input.txt output.csv depth nodes ms all|choice|hybrid [weights proofMs] [--four] [--prune]\n";
+    std::vector<std::string> args(argv + 1, argv + argc);
+    if (args.size() < 6 || (args.size() < 8 && args[5] == "hybrid")) {
+        std::cerr << "Usage: endgame input.txt output.csv depth nodes ms all|choice|hybrid "
+                     "[weights proofMs] [--four] [--prune] [--max-pieces N] [--max-distance N]\n";
         return 1;
     }
-    std::ifstream in(argv[1]);
-    std::ofstream out(argv[2]);
-    const int depth = std::stoi(argv[3]), ms = std::stoi(argv[5]);
-    const auto nodes = std::stoull(argv[4]);
-    const std::string mode(argv[6]);
+    std::ifstream in(args[0]);
+    std::ofstream out(args[1]);
+    const int depth = std::stoi(args[2]), ms = std::stoi(args[4]);
+    const auto nodes = std::stoull(args[3]);
+    const std::string mode(args[5]);
     if (!in || !out || (mode != "all" && mode != "choice" && mode != "hybrid")) return 1;
     std::optional<ValueNetwork> net;
     int proofMs = 0;
+    std::size_t next = 6;
     if (mode == "hybrid") {
-        if (argc != 9) return 1;
-        std::ifstream weights(argv[7]);
+        std::ifstream weights(args[6]);
         net = readValueNetwork(weights);
         if (!net) return 1;
-        proofMs = std::stoi(argv[8]);
+        proofMs = std::stoi(args[7]);
+        next = 8;
     }
+    bool four = false, prune = false;
+    int maxPieces = 6, maxDistance = 1000000000;
+    while (next < args.size()) {
+        const std::string& option = args[next];
+        if (option == "--four") { four = true; ++next; }
+        else if (option == "--prune") { prune = true; ++next; }
+        else if (option == "--max-pieces" && next + 1 < args.size()) {
+            maxPieces = std::stoi(args[next + 1]);
+            next += 2;
+        } else if (option == "--max-distance" && next + 1 < args.size()) {
+            maxDistance = std::stoi(args[next + 1]);
+            next += 2;
+        } else return 1;
+    }
+    HybridPolicy policy{proofMs, maxPieces, maxDistance, prune};
     Table table;
     auto start = std::chrono::steady_clock::now();
     auto count = four ? table.buildFour() : table.build();
@@ -78,7 +88,7 @@ int main(int argc, char** argv) {
         auto moves = getLegalMoves(game, die);
         start = std::chrono::steady_clock::now();
         if (net) {
-            auto selected = chooseHybrid(game, die, table, *net, ms, proofMs, prune);
+            auto selected = chooseHybrid(game, die, table, *net, ms, policy);
             auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - start).count();
             auto [a,b] = selected.move;
