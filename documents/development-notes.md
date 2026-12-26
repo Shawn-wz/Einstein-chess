@@ -199,7 +199,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 .\build\gui\Einstein-chess.exe
 ```
 
-脚本将 `glfw3.dll` 和 `value-distilled-v5.txt` 复制到 `build/gui/`。移动图形版时请保留这两个文件。构建时从源文件提取中文字符到 `gui_glyphs.inc`。
+脚本将 `glfw3.dll` 和 `value-student-a2-64.txt` 复制到 `build/gui/`。移动图形版时请保留这两个文件。构建时从源文件提取中文字符到 `gui_glyphs.inc`。
 
 主菜单右上角可以选择英文或中文。F2 随时切换语言，每次启动默认使用英文。界面统一使用左上角标题的衬线风格：英文标题、正文和按钮都使用 Baskerville，中文都使用华文中宋；缺少这些字体时会尝试使用 Georgia 和黑体。Baskerville 没有中点和真正的减号，英文界面用 `•` 分隔、用 ASCII 连字符表示减号。水晶棋子的数字仍使用 Times New Roman Bold。语言、声音开关、难度及自定义参数保存在 `save/gui-settings.txt`，下次启动时读回；该文件不参与存档列表。
 
@@ -212,7 +212,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 #### 对局和电脑难度
 
 - 在「新对局」选择阵营和难度。点击两枚棋子交换位置，也可以随机布阵。电脑随机布阵，红方先走。
-- 入门随机选择合法走法，简单使用贪心策略，普通使用三步搜索。困难使用手工评估，最多 5 层、限时 50 ms。大师使用 V5 网络限时搜索 50 ms。自定义可切换手工评估和 V5，设置 1 至 12 层及 10 至 500 ms 的上限。限时搜索在后台执行。
+- 入门随机选择合法走法，简单使用贪心策略，普通使用三步搜索。困难使用手工评估，最多 5 层、限时 50 ms。大师使用当前基线 64×32 价值网络限时搜索 50 ms。自定义可切换手工评估和 64×32 价值网络，设置 1 至 12 层及 10 至 990 ms 的上限。限时搜索在后台执行。
 - 点击掷骰按钮或按空格，只有一枚候选棋子时自动选中。金色圆环标记可选棋子，金框标记落点，红色感叹号提醒此步会吃掉己方棋子。青绿色框标出提示或复盘的起点和终点。再次点击选中的棋子可以取消选择。
 - 按 H 查看提示。按 A 或点击「走法分析」列出所有走法的评分和风险：发散条与分数以绿色表示有利、红色表示不利，危险值用琥珀色显示，按 1 至 6 预览对应候选，也可点击列表行。危险值是对方下回合能立即获胜的骰面数除以 6。点棋盘目标格执行。Ctrl+Z 悔棋，恢复上次玩家落子前的骰点和随机状态。Esc 逐级返回，在主菜单退出。
 - 对局结束后，终局页提供「再来一局」「查看复盘与分析」和「悔棋」。再来一局沿用本局的我方阵营、布阵顺序和电脑难度，直接开始新对局；若终局尚未保存，会先询问保存、不保存或取消。从存档查看的终局只显示「查看复盘与分析」，不影响当前对局。
@@ -245,7 +245,7 @@ curl.exe -fL https://www.botzone.org.cn/static/JsonCPP_modified2.zip -o build\bo
 tar.exe -xf build\botzone-jsoncpp.zip -C build\botzone-jsoncpp
 ```
 
-先运行打包脚本生成包含 V5 权重的单文件提交源码 `build/botzone.cpp`，再用与本地程序相同的 g++ 环境编译，并向它传入一条布阵请求。
+先运行打包脚本生成包含当前基线权重的单文件提交源码 `build/botzone.cpp`，再用与本地程序相同的 g++ 环境编译，并向它传入一条布阵请求。
 
 ```powershell
 .\package-botzone.ps1
@@ -257,7 +257,12 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsonc
 
 ### 生成 Botzone 提交源码
 
-在项目根目录运行 `.\package-botzone.ps1`，生成 `build/botzone.cpp`。它把平台入口、棋规、V5 价值权重（默认 `models/value-distilled-v5.txt`，可用 `-Weights` 指定其他文本权重）和 50 ms 限时价值搜索（`MoveOnly` 迭代加深）全部内联进一个独立源文件，只保留平台提供的 `jsoncpp/json.h` 引用，不再引用项目内其他头文件。修改源码或权重后重新生成提交文件。
+在项目根目录运行 `.\package-botzone.ps1`，生成 `build/botzone.cpp`。它把平台入口、棋规、当前基线价值权重（默认 `models/value-student-a2-64.txt`，可用 `-Weights` 指定其他文本权重）、限时价值搜索（`MoveOnly` 迭代加深，默认 50 ms，可用 `-TimeLimitMs` 指定）全部内联进一个独立源文件，只保留平台提供的 `jsoncpp/json.h` 引用，不再引用项目内其他头文件；`-Output` 可指定输出路径。修改源码或权重后重新生成提交文件。当前两份提交候选由以下命令分别生成：
+
+```powershell
+.\package-botzone.ps1 -Weights models\value-student-a2-64.txt -TimeLimitMs 50 -Output build\botzone-64x32-50ms.cpp
+.\package-botzone.ps1 -Weights models\value-student-a2-128.txt -TimeLimitMs 990 -Output build\botzone-128x64-990ms.cpp
+```
 
 在「我的 Bot」中为 EinStein 创建版本，选择 C++17 并提交 `build/botzone.cpp`。编译通过后，在 EinStein 游戏桌中分别测试执红和执蓝。回放时切换到调试模式，核对布阵、走法是否合法，以及同一棋盘和骰点下的走法是否与本地 `search3` 一致。
 

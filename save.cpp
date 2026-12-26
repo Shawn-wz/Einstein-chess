@@ -177,7 +177,7 @@ bool readSaveData(std::istream& input, LocalGame& game) {
         if (!(input >> level >> settings.neural >> settings.depth >> settings.milliseconds) ||
             level < 0 || level > static_cast<int>(Level::Custom) ||
             settings.depth < 1 || settings.depth > 12 ||
-            settings.milliseconds < 1 || settings.milliseconds > 500) return false;
+            settings.milliseconds < 1 || settings.milliseconds > 990) return false;
         settings.level = static_cast<Level>(level);
     } else if (format != SAVE_FORMAT) {
         return false;

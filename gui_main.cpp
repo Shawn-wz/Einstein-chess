@@ -48,7 +48,7 @@ const char* description(Level level) {
     case Level::Greedy: return tr("Favors captures and forward moves.", "优先吃子和推进");
     case Level::Normal: return tr("Looks three moves ahead, including rolls.", "搜索三层，考虑后续骰点");
     case Level::Hard: return tr("Heuristic search, up to 5 plies or 50 ms.", "手工评估，最多搜索 5 层或 50 ms");
-    case Level::Master: return tr("V5 value network, 50 ms per move.", "V5 价值网络，限时搜索 50 ms");
+    case Level::Master: return tr("Value network, 50 ms per move.", "价值网络，限时搜索 50 ms");
     case Level::Custom: return "";
     }
     return "";
@@ -113,7 +113,7 @@ void loadSettings(GuiState& gui) {
             gui.settings.depth = std::clamp(settingNumber(value, gui.settings.depth), 1, 12);
         } else if (key == "ms") {
             gui.settings.milliseconds =
-                std::clamp(settingNumber(value, gui.settings.milliseconds), 10, 500);
+                std::clamp(settingNumber(value, gui.settings.milliseconds), 10, 990);
         }
     }
 }
@@ -339,7 +339,7 @@ void clickOpening(GuiState& gui, Vector2 mouse) {
             audio::play(Cue::Click);
         }
         const int milliseconds =
-            std::clamp(settings.milliseconds + 10 * (hit(TIME_UP) - hit(TIME_DOWN)), 10, 500);
+            std::clamp(settings.milliseconds + 10 * (hit(TIME_UP) - hit(TIME_DOWN)), 10, 990);
         if (milliseconds != settings.milliseconds) {
             settings.milliseconds = milliseconds;
             settingsChanged = true;
@@ -661,7 +661,7 @@ void drawOpening(const GuiState& gui) {
         drawOption(levelRect(i), levelName(i), i == int(cfg.level), i != int(Level::Master) || bool(gui.network));
     if (cfg.level == Level::Custom) {
         drawOption(MODEL,
-                   cfg.neural ? tr("Evaluation   •   V5 value network", "评估模型   V5 价值网络")
+                   cfg.neural ? tr("Evaluation   •   Value network", "评估模型   价值网络")
                               : tr("Evaluation   •   Heuristic", "评估模型   手工评估"),
                    cfg.neural, bool(gui.network));
         label(tr("Search depth", "最大搜索深度"), PANEL, 499, 21);
@@ -669,14 +669,14 @@ void drawOpening(const GuiState& gui) {
         drawButton(DEPTH_DOWN, "-", cfg.depth > 1, SOFT);
         drawButton(DEPTH_UP, "+", cfg.depth < 12, SOFT);
         drawButton(TIME_DOWN, "-", cfg.milliseconds > 10, SOFT);
-        drawButton(TIME_UP, "+", cfg.milliseconds < 500, SOFT);
+        drawButton(TIME_UP, "+", cfg.milliseconds < 990, SOFT);
         drawCenteredText(TextFormat("%d", cfg.depth), 961, 510, 21, INK);
         drawCenteredText(TextFormat("%d", cfg.milliseconds), 961, 563, 21, INK);
     } else
         label(description(cfg.level), PANEL, 442, 22, MUTED);
     if (!gui.network)
-        label(tr("V5 unavailable. Using heuristic evaluation.", "未找到 V5 权重，仅使用手工评估"), PANEL, 594,
-              19, AMBER);
+        label(tr("Value weights unavailable. Using heuristic evaluation.",
+                 "未找到价值权重，仅使用手工评估"), PANEL, 594, 19, AMBER);
     drawButton(START, tr("Start game", "开始对局"));
 }
 
@@ -757,7 +757,8 @@ void drawGame(const GuiState& gui, bool saved = false) {
         drawCenteredText(tr("Game over", "对局结束"), 336, 708, 23, GREEN);
     const bool missing = usesNetwork(game.computer) && !gui.network;
     if (missing)
-        label(tr("V5 unavailable. Using heuristics.", "V5 缺失，改用手工评估"), PANEL, 120, 20, AMBER);
+        label(tr("Value weights unavailable. Using heuristics.", "价值权重缺失，改用手工评估"),
+              PANEL, 120, 20, AMBER);
     else
         label(TextFormat(tr("You play %s    •    %s AI", "你执%s  /  电脑 · %s"), sideName(state.playerSide),
                          levelName(int(game.computer.level))),
@@ -984,7 +985,7 @@ int main() {
     audio::init();
     GuiState gui;
     loadSettings(gui);
-    std::ifstream weights(std::filesystem::path(GetApplicationDirectory()) / "value-distilled-v5.txt");
+    std::ifstream weights(std::filesystem::path(GetApplicationDirectory()) / "value-student-a2-64.txt");
     if (weights) gui.network = readValueNetwork(weights);
     while (!gui.quit) {
         update(gui);
