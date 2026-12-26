@@ -8,10 +8,12 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <string>
+#include <vector>
 
 // GLFW is linked with raylib. Take over the window close callback so a close
 // request can open the quit prompt and be cleared again when the prompt is cancelled.
@@ -75,6 +77,11 @@ struct GuiState {
     std::optional<Move> hint;
     std::optional<MoveAnalysis> analysis;
     bool analyzing = false;
+    AnalysisEngine analyzer;
+    std::uint64_t analysisToken = 0;
+    std::optional<std::future<MoveAnalysis>> analysisTask;
+    std::uint64_t analysisTaskToken = 0;
+    std::vector<std::future<MoveAnalysis>> retiredAnalysis;
     double computerAt = 0;
     std::optional<ValueNetwork> network;
     std::future<LocalGame> reply;
@@ -147,6 +154,11 @@ void resetTurn(GuiState& gui) {
     gui.selected.reset();
     gui.analysis.reset();
     gui.analyzing = false;
+    ++gui.analysisToken;
+    if (gui.analysisTask) {
+        gui.retiredAnalysis.push_back(std::move(*gui.analysisTask));
+        gui.analysisTask.reset();
+    }
     gui.computerAt = GetTime() + .45;
     if (gui.reply.valid()) gui.discardReply = true;
     const auto& g = *gui.game;
@@ -168,7 +180,7 @@ const LocalGame& replayedGame(const GuiState& gui) {
 }
 void showReplay(GuiState& gui) {
     gui.returnFromReplay = gui.page;
-    openReplay(gui.replay, replayedGame(gui));
+    openReplay(gui.replay, replayedGame(gui), gui.analyzer);
     gui.page = Page::Replay;
 }
 
@@ -272,13 +284,25 @@ void clickConfirm(GuiState& gui, Vector2 mouse) {
     else playAgain(gui);
 }
 
-// Compute the move analysis for the pending player roll and preview one row.
+// Start the move analysis for the pending player roll and preview one row.
+// The worker sees a snapshot; a load, undo or new game invalidates its result.
 void openAnalysis(GuiState& gui, bool tab) {
     auto& game = *gui.game;
-    if (!gui.analysis) gui.analysis = analyzeMoves(game.state, game.die);
     gui.analyzing = tab;
-    gui.hint = gui.analysis->ranked.front().result.move;
-    gui.selected = gui.hint->from;
+    if (!gui.analysis) {
+        if (!gui.analysisTask) {
+            gui.analysisTaskToken = gui.analysisToken;
+            gui.analysisTask.emplace(
+                std::async(std::launch::async, [engine = &gui.analyzer, state = game.state, die = game.die]() {
+                    return engine->analyzeMoves(state, die);
+                }));
+        }
+        return;
+    }
+    if (!gui.analysis->ranked.empty()) {
+        gui.hint = gui.analysis->ranked.front().result.move;
+        gui.selected = gui.hint->from;
+    }
 }
 
 // Toggle the analysis tab for the current roll when the player can move.
@@ -470,7 +494,7 @@ void clickGame(GuiState& gui, Vector2 mouse) {
         openAnalysis(gui, hit(ANALYSIS_TAB));
         return;
     }
-    if (gui.analyzing) {
+    if (gui.analyzing && gui.analysis) {
         const auto& rows = gui.analysis->ranked;
         for (int i = 0; i < int(rows.size()); ++i)
             if (hit(optionRect(i))) {
@@ -559,6 +583,27 @@ void handleClick(GuiState& gui, Vector2 mouse) {
         }
         break;
     case Page::Replay: break;
+    }
+}
+
+// Collect the background move analysis and apply it if its snapshot is still current.
+void advanceAnalysis(GuiState& gui) {
+    auto& retired = gui.retiredAnalysis;
+    retired.erase(std::remove_if(retired.begin(), retired.end(), [](std::future<MoveAnalysis>& task) {
+                      return task.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+                  }),
+                  retired.end());
+    if (!gui.analysisTask ||
+        gui.analysisTask->wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+    MoveAnalysis result = gui.analysisTask->get();
+    const bool current = gui.analysisTaskToken == gui.analysisToken;
+    gui.analysisTask.reset();
+    if (!current || !gui.game) return;
+    gui.analysis = std::move(result);
+    if (!gui.analysis->ranked.empty()) {
+        gui.hint = gui.analysis->ranked.front().result.move;
+        gui.selected = gui.hint->from;
     }
 }
 
@@ -695,13 +740,36 @@ void drawPieces(const GameState& state, int side, int y) {
 }
 
 void drawAnalysis(const GuiState& gui, const GameState& state) {
+    if (!gui.analysis) {
+        label(tr("Analyzing position...", "正在分析局面..."), PANEL, 298, 23, MUTED);
+        return;
+    }
     const auto& a = *gui.analysis;
-    label(TextFormat(tr("Depth 3    •    %.2f ms    •    Score for %s", "搜索 3 层   %.2f ms   /   %s评分"),
-                     a.milliseconds, sideName(state.currentSide)),
-          PANEL, 298, 20, MUTED);
+    const bool percent = a.source != AnalysisSource::Heuristic;
+    const char* source = a.source == AnalysisSource::Exact ? tr("exact", "精确")
+                         : a.source == AnalysisSource::Network ? tr("est.", "估计")
+                                                              : tr("heuristic", "手工");
+    if (percent)
+        label(TextFormat(tr("%s win %.1f%% (%s)", "%s胜率 %.1f%%（%s）"),
+                         sideName(state.currentSide), a.position, source),
+              PANEL, 286, 21, INK);
+    else
+        label(TextFormat(tr("%s score %+.2f (%s)", "%s评分 %+.2f（%s）"),
+                         sideName(state.currentSide), a.position, source),
+              PANEL, 286, 21, INK);
+    const char* meta = a.source == AnalysisSource::Exact
+        ? TextFormat(tr("Exact endgame table  •  %.1f ms", "残局精确表  •  %.1f ms"), a.milliseconds)
+        : a.source == AnalysisSource::Network
+            ? TextFormat(tr("Value network depth %d  •  %.1f ms", "价值网络 %d 层  •  %.1f ms"), a.depth,
+                         a.milliseconds)
+            : TextFormat(tr("Heuristic depth %d  •  %.1f ms", "手工评估 %d 层  •  %.1f ms"), a.depth,
+                         a.milliseconds);
+    label(meta, PANEL, 311, 16, MUTED);
     double scale = 1;
-    for (const auto& candidate : a.ranked)
-        scale = std::max(scale, std::abs(candidate.result.score));
+    for (const auto& candidate : a.ranked) {
+        const double value = percent ? candidate.result.score - 50.0 : candidate.result.score;
+        scale = std::max(scale, std::abs(value));
+    }
     for (int i = 0; i < int(a.ranked.size()); ++i) {
         const auto& candidate = a.ranked[i];
         const auto& result = candidate.result;
@@ -719,17 +787,23 @@ void drawAnalysis(const GuiState& gui, const GameState& state) {
         else if (candidate.losingRolls)
             label(TextFormat(tr("Risk %d/6", "危险 %d/6"), candidate.losingRolls), PANEL + 130, y - 10, 19,
                   AMBER);
-        // Diverging bar around a shared zero line; positive favors the side to move.
+        // Diverging bar around a shared neutral line; positive favors the side to move.
         const int zero = PANEL + 262, span = 38;
         DrawLineEx({float(zero), rect.y + 13}, {float(zero), rect.y + 31}, 1.4f, Fade(MUTED, .55f));
-        const float length = float(span * std::clamp(std::abs(result.score) / scale, 0.0, 1.0));
-        if (result.score >= 0)
+        const double value = percent ? result.score - 50.0 : result.score;
+        const float length = float(span * std::clamp(std::abs(value) / scale, 0.0, 1.0));
+        if (value >= 0)
             box({float(zero), rect.y + 18, length, 8}, Fade(GREEN, .9f), 3);
         else
             box({float(zero) - length, rect.y + 18, length, 8}, Fade(RED_PIECE, .9f), 3);
-        const Color tone = result.winsImmediately || result.score > 0 ? GREEN
-                           : result.score < 0 ? RED_PIECE : INK;
-        drawRightText(TextFormat("%+.2f", result.score), PANEL + 372, y - 11, 21, tone);
+        const Color tone = percent ? (result.winsImmediately || result.score > 50 ? GREEN
+                                      : result.score < 50 ? RED_PIECE : INK)
+                                   : (result.winsImmediately || result.score > 0 ? GREEN
+                                      : result.score < 0 ? RED_PIECE : INK);
+        if (percent)
+            drawRightText(TextFormat("%.1f%%", result.score), PANEL + 372, y - 11, 21, tone);
+        else
+            drawRightText(TextFormat("%+.2f", result.score), PANEL + 372, y - 11, 21, tone);
     }
     label(tr("Select a move to preview it on the board.", "点击行预览，在棋盘上落子"), PANEL, 645, 20, GREEN);
     label(tr("Risk shows how many rolls win for the AI.", "危险表示对手下一手可获胜的骰点占比"), PANEL, 682, 19,
@@ -933,7 +1007,7 @@ void update(GuiState& gui) {
         return;
     }
     if (gui.page == Page::Replay) {
-        if (updateReplay(gui.replay, replayedGame(gui), mouse, click)) {
+        if (updateReplay(gui.replay, replayedGame(gui), mouse, click, gui.analyzer)) {
             audio::play(Cue::Click);
             gui.page = gui.returnFromReplay;
         }
@@ -969,6 +1043,7 @@ void update(GuiState& gui) {
                 resetTurn(gui);
             }
     }
+    advanceAnalysis(gui);
     if (gui.page == Page::Game) advanceComputer(gui);
 }
 } // namespace
@@ -987,6 +1062,7 @@ int main() {
     loadSettings(gui);
     std::ifstream weights(std::filesystem::path(GetApplicationDirectory()) / "value-student-a2-64.txt");
     if (weights) gui.network = readValueNetwork(weights);
+    if (gui.network) gui.analyzer.setNetwork(&*gui.network);
     while (!gui.quit) {
         update(gui);
         BeginDrawing();

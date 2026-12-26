@@ -7,6 +7,8 @@
 
 namespace endgame {
 
+struct Board;
+
 // A common scale lets us intersect bounds across different horizons.
 // 6^32 and the sum of six endpoints fit into the compiler's 128-bit integer.
 using Units = __uint128_t;
@@ -38,13 +40,13 @@ public:
     // Solve a nonterminal pre-roll position within the table's material limit.
     Units value(const GameState& game);
     // Return the stored value if present, or solve and store a compact position.
-    Units solve(const struct Board& board, int side);
+    Units solve(const Board& board, int side);
 private:
     std::unordered_map<std::uint64_t, Units> values;
     std::vector<Units> four;
     std::size_t filled = 0;
     // Compute the exact pre-roll mean from recursively solved successors.
-    Units evaluate(const struct Board& board, int side);
+    Units evaluate(const Board& board, int side);
 };
 
 // Evaluate a nonterminal board for a known roll, in getLegalMoves order.
