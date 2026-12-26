@@ -8,6 +8,7 @@ from torch import Tensor, nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from policy_model import PIECE_COORDINATES, encode_piece_coordinates
+from value_symmetry import augment, disjoint_training_mask
 
 LAYERS = (PIECE_COORDINATES, 32, 16, 1)
 
@@ -82,6 +83,12 @@ def train(args: argparse.Namespace) -> None:
     val_features, val_labels, _, val_games = read_dataset(args.validation, args.soft_labels)
     if train_games & val_games:
         raise ValueError("Training and validation must have disjoint game IDs.")
+    if args.symmetry or args.filter_orbits:
+        keep = disjoint_training_mask(train_features, val_features)
+        print(f"Excluded {int((~keep).sum())} training positions equivalent to validation")
+        if not keep.any():
+            raise ValueError("No training positions remain after symmetry filtering.")
+        train_features, train_labels, train_weights = train_features[keep], train_labels[keep], train_weights[keep]
     print(f"Training: {len(train_labels)} positions from {len(train_games)} games")
     print(f"Validation: {len(val_labels)} positions from {len(val_games)} games")
     constant_brier = (val_labels - train_labels.mean()).square().mean().item()
@@ -90,8 +97,12 @@ def train(args: argparse.Namespace) -> None:
     else:
         print(f"Validation Brier score for the training win rate: {constant_brier:.5f}")
 
+    # Keep batch order independent of network width and augmentation draws.
+    order = None if args.data_seed is None else torch.Generator().manual_seed(args.data_seed)
+    views = torch.Generator().manual_seed(args.seed + 1)
     batches = DataLoader(
-        TensorDataset(train_features, train_labels, train_weights), batch_size=args.batch_size, shuffle=True
+        TensorDataset(train_features, train_labels, train_weights), batch_size=args.batch_size,
+        shuffle=True, generator=order
     )
     layers = (PIECE_COORDINATES, args.hidden[0], args.hidden[1], 1)
     model = build_value_network(layers)
@@ -114,6 +125,8 @@ def train(args: argparse.Namespace) -> None:
     for epoch in range(1, args.epochs + 1):
         model.train()
         for features, labels, weights in batches:
+            if args.symmetry:
+                features = augment(features, views)
             logits = model(features).squeeze(-1)
             if args.soft_labels:
                 loss = (weights * (logits.sigmoid() - labels).square()).sum() / weights.sum()
@@ -154,6 +167,9 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=66103)
+    parser.add_argument("--data-seed", type=int, help="Fix batch order independently of initialization")
+    parser.add_argument("--symmetry", action="store_true", help="Random pre-roll views and orbit filtering")
+    parser.add_argument("--filter-orbits", action="store_true", help="Remove validation equivalents even without augmentation")
     parser.add_argument("--soft-labels", action="store_true", help="Fit search probabilities with MSE")
     parser.add_argument("--init", type=Path, help="Start from a saved value checkpoint")
     parser.add_argument("--hidden", type=int, nargs=2, default=list(LAYERS[1:-1]),
