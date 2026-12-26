@@ -24,7 +24,7 @@ def sign_test_p(double_wins: int, double_losses: int) -> float:
     return min(1.0, 2 * tail)
 
 
-def summarize(rows: list[dict]) -> dict:
+def summarize(rows: list[dict], limit_us: int) -> dict:
     """Summarize one side's decisions, separating proofs from incomplete searches."""
     times = sorted(r["us"] for r in rows)
     unproven = [r for r in rows if not r["proven"]]
@@ -37,16 +37,16 @@ def summarize(rows: list[dict]) -> dict:
         "median_us": median(times) if times else None,
         "p95_us": percentile(times, 0.95) if times else None,
         "max_us": times[-1] if times else None,
-        "over_50ms": sum(t > 50000 for t in times),
+        "over_limit": sum(t > limit_us for t in times),
     }
 
 
-def print_summary(label: str, stats: dict) -> None:
+def print_summary(label: str, stats: dict, limit_ms: int) -> None:
     """Print one compact line."""
     print(label, "moves", stats["moves"], "proven", stats["proven"],
           "median depth", stats["median_depth"], "fallbacks", stats["fallbacks"],
           "median us", stats["median_us"], "p95 us", stats["p95_us"],
-          "max us", stats["max_us"], "over 50ms", stats["over_50ms"])
+          "max us", stats["max_us"], f"over {limit_ms}ms", stats["over_limit"])
 
 
 def main() -> None:
@@ -55,8 +55,10 @@ def main() -> None:
     parser.add_argument("folder", type=Path, help="output folder from run_merge_match.py")
     parser.add_argument("--resamples", type=int, default=40000)
     parser.add_argument("--bootstrap-seed", type=int, default=20261226)
+    parser.add_argument("--limit-ms", type=int, default=50)
     parser.add_argument("--json", type=Path, default=None)
     args = parser.parse_args()
+    limit_us = args.limit_ms * 1000
     paths = sorted(args.folder.glob("match-*.csv"))
     if not paths:
         raise SystemExit("No match-*.csv shards found")
@@ -120,6 +122,7 @@ def main() -> None:
         "ci95": [lo, hi],
         "score_counts": counts,
         "sign_test_p": p_value,
+        "limit_ms": args.limit_ms,
         "seeds": seeds,
         "scores": scores,
         "actors": {},
@@ -132,23 +135,23 @@ def main() -> None:
         }
     for actor in ("A", "B"):
         rows = actor_rows[actor]
-        actor_summary = {"overall": summarize(rows), "ply": {}, "pieces": {}}
+        actor_summary = {"overall": summarize(rows, limit_us), "ply": {}, "pieces": {}}
         print(f"{actor} overall", end=" ")
-        print_summary("", actor_summary["overall"])
+        print_summary("", actor_summary["overall"], args.limit_ms)
         for name, lo_ply, hi_ply in (("1-6", 1, 6), ("7-12", 7, 12), ("13+", 13, 10**9)):
             subset = [r for r in rows if lo_ply <= r["ply"] <= hi_ply]
             if subset:
-                stats = summarize(subset)
+                stats = summarize(subset, limit_us)
                 actor_summary["ply"][name] = stats
                 print(f"{actor} ply {name}", end=" ")
-                print_summary("", stats)
+                print_summary("", stats, args.limit_ms)
         for name, lo_p, hi_p in ((">=7", 7, 12), ("5-6", 5, 6), ("2-4", 2, 4)):
             subset = [r for r in rows if lo_p <= r["pieces"] <= hi_p]
             if subset:
-                stats = summarize(subset)
+                stats = summarize(subset, limit_us)
                 actor_summary["pieces"][name] = stats
                 print(f"{actor} pieces {name}", end=" ")
-                print_summary("", stats)
+                print_summary("", stats, args.limit_ms)
         summary["actors"][actor] = actor_summary
     out = args.json or (args.folder / "summary.json")
     out.write_text(json.dumps(summary, indent=2))

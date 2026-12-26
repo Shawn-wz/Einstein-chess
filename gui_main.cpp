@@ -119,7 +119,7 @@ void clickOpening(GuiState& gui, Vector2 mouse) {
         if (hit(MODEL) && gui.network) settings.neural = !settings.neural;
         settings.depth = std::clamp(settings.depth + hit(DEPTH_UP) - hit(DEPTH_DOWN), 1, 12);
         settings.milliseconds =
-            std::clamp(settings.milliseconds + 10 * (hit(TIME_UP) - hit(TIME_DOWN)), 10, 500);
+            std::clamp(settings.milliseconds + 10 * (hit(TIME_UP) - hit(TIME_DOWN)), 10, 990);
     }
     if (hit(SHUFFLE)) {
         std::shuffle(opening.begin(), opening.end(), gui.setupRandom);
@@ -334,7 +334,7 @@ void drawOpening(const GuiState& gui) {
         drawButton(DEPTH_DOWN, "-", cfg.depth > 1, SOFT);
         drawButton(DEPTH_UP, "+", cfg.depth < 12, SOFT);
         drawButton(TIME_DOWN, "-", cfg.milliseconds > 10, SOFT);
-        drawButton(TIME_UP, "+", cfg.milliseconds < 500, SOFT);
+        drawButton(TIME_UP, "+", cfg.milliseconds < 990, SOFT);
         drawCenteredText(TextFormat("%d", cfg.depth), 961, 510, 21, INK);
         drawCenteredText(TextFormat("%d", cfg.milliseconds), 961, 563, 21, INK);
     } else

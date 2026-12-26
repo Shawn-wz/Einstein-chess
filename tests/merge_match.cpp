@@ -15,6 +15,7 @@
 // endgame hybrid with a 10 ms proof budget on six pieces or fewer.
 struct Strategy {
     bool hybrid = false;
+    int timeMs = 50;
     ValueNetwork network;
 };
 
@@ -73,13 +74,23 @@ readSchedule(const std::string& path) {
 }
 
 Strategy readStrategy(const std::string& spec) {
-    const std::string originalPrefix = "value-time50=";
+    const std::string valuePrefix = "value-time";
     const std::string hybridPrefix = "hybrid-time50=";
     std::string path;
     bool hybrid;
-    if (spec.rfind(originalPrefix, 0) == 0) {
+    int timeMs = 50;
+    if (spec.rfind(valuePrefix, 0) == 0) {
+        auto separator = spec.find('=');
+        if (separator == std::string::npos || separator <= valuePrefix.size())
+            throw std::invalid_argument("Unknown strategy: " + spec);
+        std::string amount = spec.substr(valuePrefix.size(), separator - valuePrefix.size());
+        std::size_t consumed = 0;
+        unsigned long parsed = std::stoul(amount, &consumed);
+        if (consumed != amount.size() || parsed == 0 || parsed > 60000)
+            throw std::invalid_argument("Invalid time limit: " + spec);
+        timeMs = static_cast<int>(parsed);
         hybrid = false;
-        path = spec.substr(originalPrefix.size());
+        path = spec.substr(separator + 1);
     } else if (spec.rfind(hybridPrefix, 0) == 0) {
         hybrid = true;
         path = spec.substr(hybridPrefix.size());
@@ -89,7 +100,7 @@ Strategy readStrategy(const std::string& spec) {
     std::ifstream file(path);
     auto network = readValueNetwork(file);
     if (!network) throw std::runtime_error("Could not read value weights: " + path);
-    return {hybrid, std::move(*network)};
+    return {hybrid, timeMs, std::move(*network)};
 }
 
 struct Decision {
@@ -108,7 +119,7 @@ Decision choose(const Strategy& strategy, const GameState& game, int die,
                 static_cast<int>(selected.valueDepth)};
     }
     auto moves = getLegalMoves(game, die);
-    auto result = searchValueMoves(game, moves, strategy.network, milliseconds(50),
+    auto result = searchValueMoves(game, moves, strategy.network, milliseconds(strategy.timeMs),
                                    VALUE_SEARCH_MAX_DEPTH, ValueSearchMode::MoveOnly);
     return {result.move, 0, 0, static_cast<int>(result.depth)};
 }
@@ -150,7 +161,7 @@ int main(int argc, char** argv) {
     const bool useSchedule = argc == 8 && std::string(argv[6]) == "--schedule";
     if (argc != 6 && !useSchedule) {
         std::cerr << "Usage: merge-match sideA sideB firstSeed pairs moves.csv [--schedule layouts.csv]\n"
-                  << "Sides: value-time50=<weights> (original MoveOnly 50 ms) or "
+                  << "Sides: value-time<ms>=<weights> (original MoveOnly timed search, e.g. value-time990=...) or "
                      "hybrid-time50=<weights> (four-piece table, prune, 10 ms proof then MoveOnly)\n";
         return 1;
     }
