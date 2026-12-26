@@ -119,7 +119,7 @@ void drawSavePreview(const SaveScreen& screen) {
     }
     const LocalGame& saved = *screen.preview;
     drawBoard(PREVIEW_BOARD, saved.state.board);
-    label(TextFormat(tr("You play %s    ·    Moves played %d", "你执%s   /   已走 %d 手"),
+    label(TextFormat(tr("You play %s    •    Moves played %d", "你执%s   /   已走 %d 手"),
                      sideName(saved.state.playerSide), int(saved.history.size())),
           PREVIEW_LEFT, 589, 21);
     const char* side = sideName(saved.state.currentSide);

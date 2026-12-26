@@ -62,7 +62,8 @@ bool isChinese() { return chinese; }
 void initFonts() {
     std::vector<int> ascii;
     for (int i = 32; i < 127; ++i) ascii.push_back(i);
-    ascii.insert(ascii.end(), {0xb7, 0xd7, 0x2212});
+    // The title face, Baskerville, has no middle dot or minus sign; use bullet and ASCII hyphen instead.
+    ascii.insert(ascii.end(), {0x2022, 0xd7});
     std::vector<int> points{
 #include "gui_glyphs.inc"
     };
@@ -70,11 +71,11 @@ void initFonts() {
     const char* windows = std::getenv("SystemRoot");
     const std::string fonts = std::string(windows ? windows : "C:/Windows") + "/Fonts/";
     crystal::init((fonts + "timesbd.ttf").c_str());
-    latin.body = loadFace(fonts, "segoeui.ttf", "arial.ttf", 40, ascii);
-    latin.button = loadFace(fonts, "seguisb.ttf", "arialbd.ttf", 42, ascii);
+    latin.body = loadFace(fonts, "BASKVILL.TTF", "georgia.ttf", 40, ascii);
+    latin.button = loadFace(fonts, "BASKVILL.TTF", "georgia.ttf", 42, ascii);
     latin.heading = loadFace(fonts, "BASKVILL.TTF", "georgia.ttf", 74, ascii);
-    han.body = loadFace(fonts, "Deng.ttf", "simhei.ttf", 38, points);
-    han.button = loadFace(fonts, "Dengb.ttf", "simhei.ttf", 38, points);
+    han.body = loadFace(fonts, "STZHONGS.TTF", "simhei.ttf", 38, points);
+    han.button = loadFace(fonts, "STZHONGS.TTF", "simhei.ttf", 38, points);
     han.heading = loadFace(fonts, "STZHONGS.TTF", "simhei.ttf", 66, points);
 }
 

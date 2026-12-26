@@ -114,7 +114,7 @@ void drawVariation(const Replay& r) {
     header(tr("Variation", "复盘  /  试走分支"));
     drawButton(BACK, tr("Back", "返回"), true, SOFT);
     boardLegend();
-    label(TextFormat(tr("From move %d    ·    Moves tried %d", "从第 %d 手开始   /   已试走 %d 手"),
+    label(TextFormat(tr("From move %d    •    Moves tried %d", "从第 %d 手开始   /   已试走 %d 手"),
                      std::max(1, r.step), int(r.variation.size()) - 1),
           PANEL, 143, 21, MUTED);
     label(TextFormat("%s%s", sideName(pos.state.currentSide),
@@ -284,7 +284,7 @@ void drawReplay(const Replay& r, const LocalGame& game) {
     drawButton(BRANCH, tr("Try a line", "从此手试走"), true, TINT);
     drawButton(BACK, tr("Back", "返回"), true, SOFT);
     label(tr("Evaluation", "局面评价"), PANEL, 105, 27);
-    label(tr("Red above, Blue below    ·    Depth 3", "红优在上 / 蓝优在下     三步搜索评分"), PANEL, 141, 19,
+    label(tr("Red above, Blue below    •    Depth 3", "红优在上 / 蓝优在下     三步搜索评分"), PANEL, 141, 19,
           MUTED);
     drawGraph(r, game);
     if (r.step) {
@@ -298,7 +298,7 @@ void drawReplay(const Replay& r, const LocalGame& game) {
         };
         line(ACTUAL, false, turn.move, a.actual);
         line(BEST, true, a.suggestion, a.best);
-        label(TextFormat(tr("%s    ·    Roll %d    ·    Expected %+.2f", "%s视角   骰点 %d   掷前期望 %+.2f"),
+        label(TextFormat(tr("%s    •    Roll %d    •    Expected %+.2f", "%s视角   骰点 %d   掷前期望 %+.2f"),
                          sideName(turn.before.currentSide), turn.die, a.expected),
               PANEL, 381, 20, MUTED);
         const double luck = std::abs(a.luck()) < .005 ? 0 : a.luck();
@@ -322,8 +322,8 @@ void drawReplay(const Replay& r, const LocalGame& game) {
                 label(TextFormat(tr("Loss %.2f", "决策损失 %.2f"), loss), PANEL + 205, y, 20);
             }
         }
-        label(tr("Luck = best score − expected score", "运气 = 推荐评分 - 掷前期望"), PANEL, 382, 19, MUTED);
-        label(tr("Loss = best score − actual score", "决策损失 = 推荐评分 - 实战评分"), PANEL, 410, 19, MUTED);
+        label(tr("Luck = best score - expected score", "运气 = 推荐评分 - 掷前期望"), PANEL, 382, 19, MUTED);
+        label(tr("Loss = best score - actual score", "决策损失 = 推荐评分 - 实战评分"), PANEL, 410, 19, MUTED);
     }
     label(tr("Moves", "棋谱"), PANEL, 458, 22);
     label(tr("Amber marks losses of 5 or more", "橙点标记损失达到 5 分的手"), PANEL + 106, 459, 18, AMBER);
