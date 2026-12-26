@@ -13,7 +13,7 @@
 
 namespace {
 
-// Match the locked baseline configuration: 64x32 distilled value weights with 50 ms timed search.
+// Search budget; package-botzone.ps1 replaces the default value when packaging.
 constexpr std::chrono::milliseconds SEARCH_TIME_LIMIT{50};
 
 // Defined by package-botzone.ps1 from the exported text weights.
@@ -127,7 +127,7 @@ int main() {
             return 1;
         }
 
-        // Use the embedded value network with 50 ms iterative-deepening Expectiminimax.
+        // Use the embedded value network with iterative-deepening Expectiminimax.
         const std::optional<ValueNetwork> network = loadEmbeddedValueNetwork();
         if (!network) {
             std::cerr << "Invalid embedded value weights.\n";

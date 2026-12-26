@@ -56,6 +56,13 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 
 脚本生成单文件提交源码 `build/botzone.cpp`。在 Botzone 的 **EinStein** 项目中选择 C++17，提交该文件。Bot 使用固定布阵和当前基线价值权重（`models/value-student-a2-64.txt`）下的 50 ms 限时价值搜索（`value-time50`），JSON 接口使用平台提供的 JsonCpp。见 [本地编译与调试说明](documents/development-notes.md#单独编译-botzone-入口)。
 
+脚本支持 `-Weights`、`-TimeLimitMs` 和 `-Output`；两份当前提交候选可分别生成：
+
+```powershell
+.\package-botzone.ps1 -Weights models\value-student-a2-64.txt -TimeLimitMs 50 -Output build\botzone-64x32-50ms.cpp
+.\package-botzone.ps1 -Weights models\value-student-a2-128.txt -TimeLimitMs 990 -Output build\botzone-128x64-990ms.cpp
+```
+
 ## AI 与自动对弈
 
 本地电脑、提示功能和终端版默认策略使用 `search3`；Botzone Bot 使用当前 `value-time50`（默认权重为 `models/value-student-a2-64.txt`，V5 保留作历史对照）。`search3` 运行三步 **Expectiminimax**，把当前这手计为第一步，对后续可能掷出的六个骰点等权取平均。达到深度上限时，按双方存活棋子的数量和到目标角的距离评估非终局局面。

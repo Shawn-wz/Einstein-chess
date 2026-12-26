@@ -252,7 +252,12 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem build/botzone-jsonc
 
 ### 生成 Botzone 提交源码
 
-在项目根目录运行 `.\package-botzone.ps1`，生成 `build/botzone.cpp`。它把平台入口、棋规、当前基线价值权重（默认 `models/value-student-a2-64.txt`，可用 `-Weights` 指定其他文本权重）和 50 ms 限时价值搜索（`MoveOnly` 迭代加深）全部内联进一个独立源文件，只保留平台提供的 `jsoncpp/json.h` 引用，不再引用项目内其他头文件。修改源码或权重后重新生成提交文件。
+在项目根目录运行 `.\package-botzone.ps1`，生成 `build/botzone.cpp`。它把平台入口、棋规、当前基线价值权重（默认 `models/value-student-a2-64.txt`，可用 `-Weights` 指定其他文本权重）、限时价值搜索（`MoveOnly` 迭代加深，默认 50 ms，可用 `-TimeLimitMs` 指定）全部内联进一个独立源文件，只保留平台提供的 `jsoncpp/json.h` 引用，不再引用项目内其他头文件；`-Output` 可指定输出路径。修改源码或权重后重新生成提交文件。当前两份提交候选由以下命令分别生成：
+
+```powershell
+.\package-botzone.ps1 -Weights models\value-student-a2-64.txt -TimeLimitMs 50 -Output build\botzone-64x32-50ms.cpp
+.\package-botzone.ps1 -Weights models\value-student-a2-128.txt -TimeLimitMs 990 -Output build\botzone-128x64-990ms.cpp
+```
 
 在「我的 Bot」中为 EinStein 创建版本，选择 C++17 并提交 `build/botzone.cpp`。编译通过后，在 EinStein 游戏桌中分别测试执红和执蓝。回放时切换到调试模式，核对布阵、走法是否合法，以及同一棋盘和骰点下的走法是否与本地 `search3` 一致。
 
