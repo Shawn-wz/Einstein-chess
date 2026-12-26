@@ -47,7 +47,7 @@
 
 ## B 线　对称性、胜率界与精确动态规划
 
-实验记录见[第一轮三子表与混合搜索](exact-search-round1.md)和[第二轮四子表、剪枝与换色对局](exact-search-round2.md)。
+实验记录见[第一轮三子表与混合搜索](exact-search-round1.md)、[第二轮四子表、剪枝与换色对局](exact-search-round2.md)和[第三轮证明策略消融与提前交回](exact-search-round3.md)。
 
 **问题**　保持 V5 不变，能否在 50 ms 内证明更多最优走法，并少犯代价大的错误？
 
