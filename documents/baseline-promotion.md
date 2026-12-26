@@ -76,3 +76,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -static -isystem ..\..\build\botzone
 （`make_layout_schedule.py`、`run_merge_match.py` 的输出目录需为新建空目录；重新生成路径时先换新目录。`Botzone-v5.exe` 与 `Botzone-student.exe` 为分别用 `-Weights models\value-distilled-v5.txt` 与 `-Weights models\value-student-a2-64.txt` 打包编译的本地对照二进制。）
 
 本地产物位于 `build/merge/confirm/`：`layouts-bz.csv` / `layouts-bz.json`、`layouts-fixed.csv` / `layouts-fixed.json`、`bz/{match-*.csv,shard-*.log,summary.json,review.txt}`、`fixed/...`、`botzone-student.cpp`、`botzone-v5.cpp`、`Botzone-student.exe`、`Botzone-v5.exe`、`timing.json`。
+
+## 后续状态（2026-12-26）
+
+按本确认晋升的 64×32 学生此后继续通过了[布阵确认](layout-round1.md)：`125634` 对 `123456` 两批合并 2,000 对为 +3.05 个百分点（95% 区间 +0.20 至 +5.95），边缘通过；[布阵筛选](layout-round2.md)未发现优于 `125634` 的固定阵型。Botzone 打包脚本已增加 `-Layout` 并默认 `125634`，50 ms 64×32 与 990 ms 128×64 两个单文件已生成并上传至 Botzone，线上日志尚待核对。50 ms 默认基线保持 `value-student-a2-64`，990 ms 档位仍为待确认候选（见 [AI 研究总结](ai-research-summary.md)）。

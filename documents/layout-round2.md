@@ -84,3 +84,7 @@ foreach ($layout in '125634','652143','164235','613542','162543','126345','61253
 ```
 
 本地产物位于 `build/layout/`（Git 忽略）：`trials-screen2.{csv,json}`、`screen2-<layout>/{match-*.csv,summary.json,review.txt}`、`screen2-compare.{json,txt}`。
+
+## 后续状态（2026-12-26）
+
+本轮筛选没有发现优于 `125634` 的固定阵型，`164235` 视为同档备选。结合 [layout-round1](layout-round1.md) 两批合并的 +3.05 个百分点（95% 区间 +0.20 至 +5.95）边缘通过结果，Botzone 打包已默认使用 `125634`（`package-botzone.ps1 -Layout`），50 ms 64×32 与 990 ms 128×64 两个单文件已生成并上传至 Botzone，线上日志尚待核对。本轮 200 对筛选的区间较宽、未做多重比较校正，只用于发现大幅差异和筛选候选。

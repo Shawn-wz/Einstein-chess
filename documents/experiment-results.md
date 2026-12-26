@@ -1940,3 +1940,22 @@ $gxx = 'C:\msys64\ucrt64\bin\g++.exe'
 .\build\value-defend-67841\run-defend.ps1 -Pairs 100 -Groups v5_s5
 & 'D:\Dev\conda\envs\einstein-ai\python.exe' -B build\value-defend-67841\analyze.py
 ```
+
+## 6.18 后续实验索引（2026-12-26）
+
+§6.1–§6.17 之后的研究另存为独立文档，未改写上述历史记录。当前阶段总结见 [AI 研究总结](ai-research-summary.md)，路线见[双线实验方案](ai-parallel-plan.md)。
+
+| 方向 | 文档 | 主要内容 |
+| --- | --- | --- |
+| A 线第一轮 | [value-net-round1.md](value-net-round1.md) | 宽度与八对称增强、256×128 离线教师 |
+| A 线第二轮 | [value-net-round2.md](value-net-round2.md) | 200k 八视角标签、64×32 学生、50 ms 52.40% 确认 |
+| A 线第三轮 | [value-net-round3.md](value-net-round3.md) | 128×64 学生、50 ms 50.50% null、990 ms 57.00% 筛选 |
+| B 线第一轮 | [exact-search-round1.md](exact-search-round1.md) | 2/3 子精确表、胜率界与剪枝混合 |
+| B 线第二轮 | [exact-search-round2.md](exact-search-round2.md) | 四子全表、剪枝、200 对 51.0% |
+| B 线第三轮与消融 | [exact-search-round3.md](exact-search-round3.md) | 四组合流 1,000 对、五组证明策略消融、离线裁判 |
+| 合流 | [merge-round1.md](merge-round1.md) | 只换网／只换搜索／两者都换 1,000 对 |
+| 基线晋升 | [baseline-promotion.md](baseline-promotion.md) | Botzone 布阵分布与固定 `123456` 确认，64×32 晋升 |
+| 990 ms 限时 | [long-limit-990.md](long-limit-990.md) | 500→990 ms、64×32 与旧宽网 100 对筛选 |
+| 布阵确认 | [layout-round1.md](layout-round1.md) | `125634` 对 `123456` 两批合并 2,000 对 +3.05 个百分点 |
+| 布阵筛选 | [layout-round2.md](layout-round2.md) | 8 种常见阵型 200 对筛选、`164235` 同档备选 |
+| 图形版分析 | [development-notes.md](development-notes.md) | 64×32 固定 3 层、三子以内精确表、5 个百分点失误阈值 |

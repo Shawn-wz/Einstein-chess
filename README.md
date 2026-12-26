@@ -63,16 +63,18 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 .\package-botzone.ps1 -Weights models\value-student-a2-128.txt -TimeLimitMs 990 -Layout 125634 -Output build\botzone-128x64-990ms.cpp
 ```
 
+50 ms 的 64×32 学生是当前确认基线；990 ms 的 128×64 学生仅在 100 对筛选中领先，仍待独立 1,000 对确认。两个单文件已生成并上传，线上对局日志尚待核对。
+
 ## AI 与自动对弈
 
-本地电脑、提示功能和终端版默认策略使用 `search3`；Botzone Bot 使用当前 `value-time50`（默认权重为 `models/value-student-a2-64.txt`，V5 保留作历史对照）。`search3` 运行三步 **Expectiminimax**，把当前这手计为第一步，对后续可能掷出的六个骰点等权取平均。达到深度上限时，按双方存活棋子的数量和到目标角的距离评估非终局局面。
+当前 50 ms 提交配置是 64×32 蒸馏学生权重加原 MoveOnly 限时搜索，固定布阵 `125634`。终端版默认电脑和图形版普通难度使用 `search3`；图形版大师难度使用 64×32 价值网络 50 ms 限时搜索，提示、走法分析与复盘使用同一 64×32 价值网络固定 3 层，双方合计不超过 3 枚棋子时改用精确残局表。`search3` 运行三步 **Expectiminimax**，把当前这手计为第一步，对后续可能掷出的六个骰点等权取平均。达到深度上限时，按双方存活棋子的数量和到目标角的距离评估非终局局面。V5（`models/value-distilled-v5.txt`）保留作历史对照。
 
 ```powershell
 .\build.ps1 -Match
 .\build\Einstein-match.exe search3 greedy 100 42
 ```
 
-示例用随机种子 `42` 让 `search3` 和贪心策略交换红蓝各打 100 局，共 200 局。工具输出两种阵营分配下的胜率和选步耗时，也能加载文本权重评测策略模型和价值模型；加 `--log-games` 可写出逐局记录。现有算法的完整循环赛见[实验记录 6.7 节](documents/experiment-results.md#67-现有算法循环赛)，阶段结论见 [AI 研究总结](documents/ai-research-summary.md)。
+示例用随机种子 `42` 让 `search3` 和贪心策略交换红蓝各打 100 局，共 200 局。工具输出两种阵营分配下的胜率和选步耗时，也能加载文本权重评测策略模型和价值模型；加 `--log-games` 可写出逐局记录。现有算法的完整循环赛见[实验记录 6.7 节](documents/experiment-results.md#67-现有算法循环赛)，截至 2026-12-26 的全部研究结论见 [AI 研究总结](documents/ai-research-summary.md)，路线与各轮记录见[双线实验方案](documents/ai-parallel-plan.md)。
 
 ## 代码与文档
 
@@ -83,5 +85,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-raylib
 | [`main.cpp`](main.cpp)、[`gui_main.cpp`](gui_main.cpp)、[`botzone.cpp`](botzone.cpp) | 终端版、图形版和 Botzone 入口 |
 | [`gui_crystal.cpp`](gui_crystal.cpp)、[`demo/materials.js`](demo/materials.js) | 原生 3D 棋盘、相机、鼠标点选和与网页演示共用的着色器 |
 | [`training/`](training/)、[`models/`](models/) | 样本导出与训练工具、模型权重 |
+| [AI 研究总结](documents/ai-research-summary.md)、[双线实验方案](documents/ai-parallel-plan.md) | 截至 2026-12-26 的研究结论与路线 |
+| [实验记录](documents/experiment-results.md)及各轮实验文档 | 对局评测设置、复现命令和逐轮结果 |
 | [开发注意事项](documents/development-notes.md) | 构建配置、详细操作和 AI 工具命令 |
 | [开发计划](documents/guideline.md) | 课程项目的功能目标和开发里程碑 |

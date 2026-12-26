@@ -118,3 +118,7 @@ $clean = 'build/botzone-phase1/analysis-v1/clean.jsonl'
 ```
 
 本地产物位于 `build/layout/`（Git 忽略）：`trials-{screen,main,rep}.{csv,json}`、`screen/`、`main/`、`rep/`、`pooled-main-rep.{json,txt}`；烟测与重复执行记录 `smoke-identity/`、`smoke-cand/`、`old-parity/`、`screen-order-a/`、`main-order-a/`。每次运行约 35 s（200 对）和 175 s（1,000 对），8 个进程并发。
+
+## 后续状态（2026-12-26）
+
+结合本轮两批合并的边缘通过结果，Botzone 打包已改为默认固定布阵 `125634`（`botzone.cpp` 的 `OPENING_LAYOUT[]` 与 `package-botzone.ps1 -Layout`）；50 ms 64×32 与 990 ms 128×64 两个单文件已生成并上传至 Botzone，线上日志尚待核对。其他常见阵型的 200 对筛选见[布阵筛选](layout-round2.md)：未发现优于 `125634` 的候选，`164235` 为同档备选。本轮结果仍是小效应、仅同权重学生对手和单一布阵的证据，如需更强结论可追加独立复验。
